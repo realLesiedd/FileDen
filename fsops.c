@@ -152,7 +152,11 @@ static int under(const char *p, const char *root) { // p == root or p inside roo
   size_t l = strlen(root);
   return !strncmp(p, root, l) && (p[l] == 0 || p[l] == '/');
 }
+// Settings > Unlock system files: everything above opens up except /dev (the console's flash and
+// devices), and the folders in LOCKED_ENTRIES still stay where they are (their contents open up).
+volatile int fs_system_open;
 static int lex_system(const char *p) {
+  if (fs_system_open) return under(p, "/dev");
   for (int i = 0; LOCKED_TREES[i]; i++)
     if (under(p, LOCKED_TREES[i])) return 1;
   return 0;
@@ -207,7 +211,11 @@ void fs_system_msg(char *o, size_t n) {
   struct stat st;
   const char *b = base_of(guard_hit);
   int dir = !lstat(guard_hit, &st) && S_ISDIR(st.st_mode);
-  snprintf(o, n, "\"%s\" is a PS5 system %s. FileDen won't delete, move or change it", b[0] ? b : "/", dir ? "folder" : "file");
+  const char *s = b[0] ? b : "/";
+  if (under(guard_hit, "/dev")) snprintf(o, n, "\"%s\" is in /dev, the console's flash and devices. FileDen never changes it", s);
+  else if (!fs_system_open && lex_system(guard_hit))
+    snprintf(o, n, "\"%s\" is a PS5 system %s. To change it, turn on Settings > Unlock system files", s, dir ? "folder" : "file");
+  else snprintf(o, n, "\"%s\" is a PS5 system %s that has to stay where it is. FileDen won't move, rename or delete it", s, dir ? "folder" : "file");
 }
 static int guard_parent(const char *p) {
   char d[PMAX];
@@ -425,6 +433,70 @@ char *fs_places(int tsv) {
       sb_fmt(&b, "%s{\"p\":\"%s\",\"n\":\"%s\",\"free\":%lld,\"total\":%lld}", first ? "" : ",", c[i].p, c[i].l, fr, tot);
     }
     first = 0;
+  }
+  if (!tsv) sb_str(&b, "]");
+  if (!b.p) sb_put(&b, "", 0);
+  if (b.bad) {
+    free(b.p);
+    return 0;
+  }
+  return b.p;
+}
+
+// ---- shortcuts: where games, homebrew and saves live, only the folders that are there ----
+static void shortcut_add(sb_t *b, int tsv, int *n, const char *label, const char *path) {
+  struct stat st;
+  if (stat(path, &st) || !S_ISDIR(st.st_mode)) return;
+  if (tsv) sb_tsv(b, label), sb_str(b, "\t"), sb_str(b, path), sb_str(b, "\n");
+  else sb_str(b, *n ? ",{\"n\":" : "{\"n\":"), sb_json(b, label), sb_str(b, ",\"path\":"), sb_json(b, path), sb_str(b, "}");
+  ++*n;
+}
+static int user_cmp(const void *a, const void *b) { return strcmp(a, b); }
+char *fs_shortcuts(int tsv) {
+  static const struct {
+    const char *label, *path;
+  } F[] = {{"Installed games and apps", "/user/app"},
+           {"Installed games on the M.2 SSD", "/mnt/ext1/user/app"},
+           {"Installed games on extended storage", "/mnt/ext0/user/app"},
+           {"Homebrew", "/data/homebrew"},
+           {"etaHEN games", "/data/etaHEN/games"},
+           {"Homebrew on the M.2 SSD", "/mnt/ext1/homebrew"},
+           {"Homebrew on extended storage", "/mnt/ext0/homebrew"}};
+  sb_t b = {0};
+  int n = 0;
+  if (!tsv) sb_str(&b, "[");
+  for (size_t i = 0; i < sizeof F / sizeof *F; i++) shortcut_add(&b, tsv, &n, F[i].label, F[i].path);
+  char p[128], l[96];
+  for (int i = 0; i < 8; i++) {
+    snprintf(p, sizeof p, "/mnt/usb%d/homebrew", i), snprintf(l, sizeof l, "Homebrew on USB %d", i + 1);
+    shortcut_add(&b, tsv, &n, l, p);
+    snprintf(p, sizeof p, "/mnt/usb%d/etaHEN/games", i), snprintf(l, sizeof l, "etaHEN games on USB %d", i + 1);
+    shortcut_add(&b, tsv, &n, l, p);
+  }
+  // saves: /user/home/<user, 8 hex digits>/savedata_prospero (PS5) and savedata (PS4); username.dat has the name
+  char u[16][9];
+  int nu = 0;
+  DIR *d = opendir("/user/home");
+  for (struct dirent *e; d && nu < 16 && (e = readdir(d));)
+    if (strlen(e->d_name) == 8 && strspn(e->d_name, "0123456789abcdefABCDEF") == 8) memcpy(u[nu++], e->d_name, 9);
+  if (d) closedir(d);
+  qsort(u, (size_t)nu, sizeof *u, user_cmp);
+  for (int i = 0; i < nu; i++) {
+    char name[33] = "";
+    snprintf(p, sizeof p, "/user/home/%s/username.dat", u[i]);
+    int fd = open(p, O_RDONLY);
+    if (fd >= 0) {
+      ssize_t k = read(fd, name, sizeof name - 1);
+      name[k > 0 ? k : 0] = 0;
+      close(fd);
+    }
+    for (char *c = name; *c; c++)
+      if ((unsigned char)*c < 32 || *c == 127) *c = 0; // the name ends at the first odd byte
+    if (!name[0]) snprintf(name, sizeof name, "%s", u[i]);
+    snprintf(p, sizeof p, "/user/home/%s/savedata_prospero", u[i]), snprintf(l, sizeof l, "PS5 saves: %s", name);
+    shortcut_add(&b, tsv, &n, l, p);
+    snprintf(p, sizeof p, "/user/home/%s/savedata", u[i]), snprintf(l, sizeof l, "PS4 saves: %s", name);
+    shortcut_add(&b, tsv, &n, l, p);
   }
   if (!tsv) sb_str(&b, "]");
   if (!b.p) sb_put(&b, "", 0);

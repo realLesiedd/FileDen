@@ -20,6 +20,7 @@ int fs_name_ok(const char *n);
 int fs_guard_entry(const char *p);
 int fs_guard_write(const char *dir);
 int fs_is_system(const char *p); // 1 if inside a locked system tree (shown as a lock in the UIs)
+extern volatile int fs_system_open; // 1: Settings > Unlock system files (all but /dev)
 void fs_system_msg(char *o, size_t n); // "\"app.db\" is a PS5 system file..." for the last refusal
 
 // listing: JSON {"path":..,"items":[{"n":..,"d":0|1,"l":0|1,"s":size,"m":mtime}]} or
@@ -28,6 +29,8 @@ void fs_system_msg(char *o, size_t n); // "\"app.db\" is a PS5 system file..." f
 char *fs_list(const char *path, int hidden, int tsv);
 // storage places that exist on this console, JSON array or TSV "path\tlabel\tfree\ttotal"
 char *fs_places(int tsv);
+// the game and save folders that exist on this console: JSON [{"n":label,"path":..}] or TSV "label\tpath"
+char *fs_shortcuts(int tsv);
 // one entry: type, size, mode, owner, created / modified / accessed times, link target, system flag (JSON)
 char *fs_info(const char *p);
 

@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a GitHub release for the version in version.h"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,13 +42,16 @@ jobs:
       - name: Web UI is embedded
         run: |
           ./embed.sh
-          git diff --exit-code -- index_html.h app/logo.h || { echo "run ./embed.sh and commit"; exit 1; }
+          git diff --exit-code -- index_html.h app/logo.h theme_icons.h || { echo "run ./embed.sh and commit"; exit 1; }
 
+      # built from a pinned commit: its start-up code knows firmware 14.40 and 14.42 (payloads built
+      # with an older SDK stop straight away on them)
       - name: PS5 payload SDK
         run: |
-          mkdir -p .sdk
-          curl -fsSL -o .sdk/sdk.zip https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip
-          unzip -q .sdk/sdk.zip -d .sdk
+          git clone -q https://github.com/ps5-payload-dev/sdk .sdk/src
+          git -C .sdk/src checkout -q dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0 # "Added 14.42 Support"
+          make -C .sdk/src -j"$(nproc)" >/dev/null
+          make -C .sdk/src DESTDIR="$PS5_PAYLOAD_SDK" install >/dev/null
 
       - name: Payload
         run: |
@@ -66,3 +74,58 @@ jobs:
             FileDen-PPSA99923.zip
             fileden.elf
             SHA256SUMS.txt
+
+  # Run by hand (Actions > Build > Run workflow, tick "release"): publishes v<version> from main with the files
+  # above. It never touches a release that's already there: ProsperoStore checks the zip's SHA-256.
+  release:
+    if: github.event_name == 'workflow_dispatch' && inputs.release && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: FileDen-PPSA99923
+
+      - name: Check the version
+        run: |
+          v=$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' version.h)
+          cv=$(python3 -c 'import json;print(json.load(open("sce_sys/param.json"))["contentVersion"])')
+          want=$(python3 -c 'import sys;a,b,c=map(int,sys.argv[1].split("."));print(f"{a:02d}.{b:03d}.{c:03d}")' "$v")
+          [ "$cv" = "$want" ] || { echo "sce_sys/param.json contentVersion is $cv, version.h says $v ($want)"; exit 1; }
+          grep -q "^## $v\$" CHANGELOG.md || { echo "CHANGELOG.md has no '## $v' section"; exit 1; }
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released: raise the version"; exit 1; fi
+          sha256sum -c SHA256SUMS.txt
+          echo "V=$v" >> "$GITHUB_ENV"
+
+      - name: Release notes
+        run: |
+          python3 - "$V" > notes.md <<'EOF'
+          import sys, re
+          v = sys.argv[1]
+          log = open("CHANGELOG.md", encoding="utf-8").read()
+          part = re.search(r"^## " + re.escape(v) + r"\n(.*?)(?=^## |\Z)", log, re.S | re.M).group(1).strip()
+          sums = open("SHA256SUMS.txt").read().strip()
+          print("A file manager for jailbroken PS5 consoles, with a web UI for your phone.\n")
+          print("## What's new\n\n" + part + "\n")
+          print("## Install\n")
+          print("1. Copy the `PPSA99923` folder from `FileDen-PPSA99923.zip` to `/data/homebrew/`.")
+          print("2. Add it with ShadowMountPlus and open **FileDen**. Updating: copy it over the old folder.")
+          print("3. Optional: open `http://<PS5-IP>:9923/` on a phone or PC.\n")
+          print("Needs a jailbroken PS5 running kstuff and ShadowMountPlus. `fileden.elf` is the web UI on its own, without the app.\n")
+          print("## SHA-256\n\n```\n" + sums + "\n```\n")
+          print("[Changelog](https://github.com/realLesiedd/FileDen/blob/main/CHANGELOG.md) · "
+                "[Report a problem](https://github.com/realLesiedd/FileDen/issues/new/choose) · "
+                "[Buy me a coffee](https://buymeacoffee.com/realleseid)")
+          EOF
+          cat notes.md
+
+      - name: Publish
+        run: |
+          gh release create "v$V" FileDen-PPSA99923.zip fileden.elf SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "FileDen v$V" --notes-file notes.md --latest

@@ -532,7 +532,7 @@ static unsigned host_key(const char *k, size_t n) {
     if (strlen(K[i].n) == n && !strncmp(K[i].n, k, n)) return K[i].b;
   return 0;
 }
-static unsigned pad_buttons(void) {
+static unsigned pad_read(void) {
   if (!host_script) host_script = getenv("FD_SCRIPT") ? getenv("FD_SCRIPT") : "wait:30;snap:preview";
   if (host_hold_frames > 0) {
     host_hold_frames--;
@@ -555,12 +555,16 @@ static unsigned pad_buttons(void) {
   else if (c && !strncmp(host_script, "hold", 4)) { // hold:o:90
     const char *c2 = memchr(c + 1, ':', e - c - 1);
     if (c2) host_held = host_key(c + 1, c2 - c - 1), host_hold_frames = atoi(c2 + 1);
+  } else if (c && !strncmp(host_script, "stick", 5)) { // stick:255,128 pushes the left stick (128,128 lets go)
+    int x = 128, y = 128;
+    sscanf(c + 1, "%d,%d", &x, &y);
+    pad_stick[0] = (unsigned char)x, pad_stick[1] = (unsigned char)y;
   } else host_held = host_key(host_script, n);
   host_script = *e ? e + 1 : e;
   return host_held;
 }
 #else
-static unsigned pad_buttons(void) {
+static unsigned pad_read(void) {
   static unsigned long long retry;
   unsigned long long now = sceKernelGetProcessTime();
   if (pad < 0 && now >= retry) {
@@ -582,3 +586,18 @@ static unsigned pad_buttons(void) {
   return (unsigned)data[0];
 }
 #endif
+// the left stick works as the d-pad, everywhere: the way it's pushed furthest. It has to go well past the
+// middle to count and come most of the way back to stop, so a worn stick doesn't move things by itself
+static unsigned stick_dpad(int x, int y, unsigned was) {
+  int dx = x - 128, dy = y - 128, ax = abs(dx), ay = abs(dy), far = was ? 45 : 75;
+  if (ax < far && ay < far) return 0;
+  if (was & (PAD_LEFT | PAD_RIGHT)) ax += 25; // near a diagonal, keep going the same way
+  else if (was) ay += 25;
+  return ax > ay ? (dx < 0 ? PAD_LEFT : PAD_RIGHT) : (dy < 0 ? PAD_UP : PAD_DOWN);
+}
+static unsigned pad_buttons(void) {
+  static unsigned st;
+  unsigned b = pad_read();
+  st = stick_dpad(pad_stick[0], pad_stick[1], st);
+  return b & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT) ? b : b | st;
+}

@@ -15,3 +15,6 @@ int title_of(const char *path, int isdir, title_t *t);
 int title_icon_path(const char *dir, char *o, size_t n);
 // the icon0.png inside a package (malloc'd), or 0
 unsigned char *title_pkg_icon(const char *path, size_t *n);
+// Settings > Storage: how many game names and icons are remembered, and forgetting them all
+int title_cache_count(void);
+void title_cache_clear(void);

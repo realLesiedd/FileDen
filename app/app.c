@@ -392,17 +392,22 @@ typedef struct {
 static place_t places[16];
 static int nplaces;
 static struct {
-  int web, hidden, confirm, grid, intro, sort;
-  char ip[64];
+  int web, hidden, confirm, grid, intro, sort, sysedit;
+  int shortcuts, start, hideip; // Settings: shortcuts under the favourites: open in (0 last folder, 1 Internal, 2 Favourites), IP hidden
+  char ip[64], lastdir[1024];
   int ok, fails; // fails: settings reads in a row that got no answer
-} set = {1, 0, 1, 0, 0, 0, "", 0, 0};
+} set = {1, 0, 1, 0, 0, 0, 0, 1, 0, 0, "", "", 0, 0};
+// the PS5's address as the app shows it: hidden by Settings > Hide IP address (for screenshots and streams)
+#define IP_SHOWN (set.ip[0] && !set.hideip ? set.ip : "<PS5-IP>")
 // favourites (kept by the payload in /data/fileden/favourites.txt, shared with the web UI)
 typedef struct {
   char path[1024];
   int dir, gone;
+  char label[96]; // a shortcut's name
 } fav_t;
-static fav_t favs[64];
-static int nfavs, fsel;
+#define MAX_SHORT 48
+static fav_t favs[64 + MAX_SHORT]; // the favourites, then the shortcuts (game and save folders on this console)
+static int nfavs, nrows, fsel;     // nrows: both
 static char **clip;
 static int nclip, clip_move;
 static char clip_dir[1024];
@@ -533,6 +538,7 @@ static int cur_place(void) { // the longest place path that contains cwd
   return best;
 }
 static void set_theme(const char *id);
+static int theme_was = -1; // the saved theme while the theme list previews others, -1 when it is closed
 static void load_settings(void) {
   resp_t r;
   if (http("GET", "/api/settings", 0, 0, 0, 1 << 16, &r) || r.status != 200) {
@@ -543,11 +549,14 @@ static void load_settings(void) {
   set.fails = 0;
   set.web = (int)jnum(r.body, "web"), set.hidden = (int)jnum(r.body, "hidden"), set.confirm = (int)jnum(r.body, "confirm");
   set.grid = (int)jnum(r.body, "grid"), set.intro = (int)jnum(r.body, "intro"), set.sort = (int)jnum(r.body, "sort") & 3;
+  set.sysedit = (int)jnum(r.body, "sysedit");
+  set.shortcuts = (int)jnum(r.body, "shortcuts"), set.start = (int)jnum(r.body, "start"), set.hideip = (int)jnum(r.body, "hideip");
+  jstr(r.body, "lastdir", set.lastdir, sizeof set.lastdir);
   if (jget(r.body, "sound")) snd_mode = jnum(r.body, "sound") ? 1 : 0;
   jstr(r.body, "ip", set.ip, sizeof set.ip);
   char th[32] = "";
   jstr(r.body, "theme", th, sizeof th);
-  if (th[0]) set_theme(th);
+  if (th[0] && theme_was < 0) set_theme(th); // not while the theme list previews one
   set.ok = 1;
   resp_free(&r);
 }
@@ -569,8 +578,24 @@ static void load_favs(void) {
     }
     l = e ? e + 1 : 0;
   }
-  if (fsel >= nfavs) fsel = nfavs ? nfavs - 1 : 0;
   resp_free(&r);
+  nrows = nfavs;
+  if (!http("GET", "/api/shortcuts?tsv=1", 0, 0, 0, 1 << 16, &r) && r.status == 200)
+    for (char *l = r.body; l && *l && nrows < nfavs + MAX_SHORT;) {
+      char *e = strchr(l, '\n'), *t = strchr(l, '\t');
+      if (e) *e = 0;
+      if (t && t[1] == '/') {
+        fav_t *f = &favs[nrows++];
+        *t = 0;
+        tsv_unesc(l);
+        f->dir = 1, f->gone = 0;
+        snprintf(f->label, sizeof f->label, "%s", l);
+        snprintf(f->path, sizeof f->path, "%s", t + 1);
+      }
+      l = e ? e + 1 : 0;
+    }
+  resp_free(&r);
+  if (fsel >= nrows) fsel = nrows ? nrows - 1 : 0;
 }
 static int is_fav(const char *p) {
   for (int i = 0; i < nfavs; i++)
@@ -674,6 +699,12 @@ static int load_dir(const char *dir_in, const char *focus_in) {
   resp_free(&r);
   sort_items();
   snprintf(cwd, sizeof cwd, "%s", dir);
+  static char told[1024]; // Settings > Open in > Last folder: the background service keeps it
+  if (set.ok && strcmp(told, cwd)) {
+    char f[3200] = "lastdir=";
+    urlenc(cwd, f + 8, sizeof f - 8);
+    if (!api_post("/api/settings", f, 0, 0)) snprintf(told, sizeof told, "%s", cwd);
+  }
   sel = 0;
   for (int i = 0; focus && i < nitems; i++)
     if (!strcmp(items[i].name, focus)) sel = i;
@@ -847,11 +878,20 @@ static void make_bg(void) { // the web UI's glow gradient, in the theme's colour
       bgbuf[(size_t)y * W + x] = RGB((int)r, (int)g, (int)b);
     }
 }
+static void load_logo(void) { // the icon in the theme's colours
+  for (size_t i = 0; i < sizeof LOGOS / sizeof *LOGOS; i++) {
+    if (strcmp(LOGOS[i].id, P->id)) continue;
+    int w, h, n;
+    unsigned *l = (unsigned *)stbi_load_from_memory(LOGOS[i].png, (int)*LOGOS[i].len, &w, &h, &n, 4);
+    if (l) stbi_image_free(logo), logo = l, logo_n = w;
+  }
+}
 static void set_theme(const char *id) {
   for (int i = 0; i < NPALS; i++)
     if (!strcmp(PALS[i].id, id) && i != theme) {
       theme = i;
       make_bg();
+      load_logo();
     }
 }
 static void blit_logo(int x0, int y0, int sz) {
@@ -866,7 +906,7 @@ static void blit_logo(int x0, int y0, int sz) {
       blendi(&fb[(size_t)(y0 + y) * W + x0 + x], hex, a + (a >> 7));
     }
 }
-static void fill_tri(float ax, float ay, float bx, float by, float cx, float cy, unsigned hex) { // small icons only
+static void fill_tri_a(float ax, float ay, float bx, float by, float cx, float cy, unsigned hex, float al) { // small icons only
   int x0 = (int)fminf(ax, fminf(bx, cx)), x1 = (int)ceilf(fmaxf(ax, fmaxf(bx, cx)));
   int y0 = (int)fminf(ay, fminf(by, cy)), y1 = (int)ceilf(fmaxf(ay, fmaxf(by, cy)));
   for (int y = y0; y <= y1; y++)
@@ -880,9 +920,10 @@ static void fill_tri(float ax, float ay, float bx, float by, float cx, float cy,
           int neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
           in += !(neg && pos);
         }
-      if (in && x >= 0 && x < W && y >= 0 && y < H) blendi(fb + (size_t)y * W + x, hex, in * 16);
+      if (in && x >= 0 && x < W && y >= 0 && y < H) blendi(fb + (size_t)y * W + x, hex, (int)(in * 16 * al));
     }
 }
+static void fill_tri(float ax, float ay, float bx, float by, float cx, float cy, unsigned hex) { fill_tri_a(ax, ay, bx, by, cx, cy, hex, 1); }
 static void line_aa(float ax, float ay, float bx, float by, float wd, unsigned hex) { // round-capped stroke
   int x0 = (int)(fminf(ax, bx) - wd), x1 = (int)(fmaxf(ax, bx) + wd), y0 = (int)(fminf(ay, by) - wd), y1 = (int)(fmaxf(ay, by) + wd);
   for (int y = y0; y <= y1; y++)
@@ -890,6 +931,32 @@ static void line_aa(float ax, float ay, float bx, float by, float wd, unsigned h
       float c = .5f - (seg_d(x + .5f, y + .5f, ax, ay, bx, by) - wd / 2);
       if (c > 0 && x >= 0 && x < W && y >= 0 && y < H) blendi(fb + (size_t)y * W + x, hex, c >= 1 ? 256 : (int)(c * 256));
     }
+}
+static int touch_key(int x, int cy, int size) { // the DualSense touchpad: straight top, narrowing sides,
+  // a flat rounded bottom, dots glowing in its middle. size is its height; it's about twice as wide
+  float w = size * 2.3f, h = (float)size, cx = x + w / 2, top = cy - h / 2, bot = cy + h / 2;
+  float tw = w / 2, bw = w * .43f, r = h * .38f, tr = h * .14f, px[64], py[64];
+  int n = 0;
+  px[n] = cx - tw + tr, py[n++] = top, px[n] = cx + tw - tr, py[n++] = top;
+  for (int i = 1; i <= 8; i++) px[n] = cx + tw - (tw - bw) * i / 8, py[n++] = top + (h - r) * i / 8; // right side
+  for (int i = 1; i <= 7; i++) { // round bottom corners, the flat bottom between
+    float a = 3.14159265f / 2 * i / 7;
+    px[n] = cx + bw - r + r * cosf(a), py[n++] = bot - r + r * sinf(a);
+  }
+  for (int i = 0; i <= 7; i++) {
+    float a = 3.14159265f / 2 + 3.14159265f / 2 * i / 7;
+    px[n] = cx - bw + r + r * cosf(a), py[n++] = bot - r + r * sinf(a);
+  }
+  for (int i = 1; i < 8; i++) px[n] = cx - bw - (tw - bw) * i / 8, py[n++] = bot - r - (h - r) * i / 8; // left side
+  for (int i = 1; i + 1 < n; i++) fill_tri_a(px[0], py[0], px[i], py[i], px[i + 1], py[i + 1], P->key_bg, .55f); // convex: a fan fills it
+  for (int i = 0; i < n; i++) line_aa(px[i], py[i], px[(i + 1) % n], py[(i + 1) % n], 1.6f, P->acc);
+  for (int row = 0; row < 3; row++) // a fine grid of dots, brightest in the middle (where a finger goes), fading out
+    for (int c = 0; c < 9; c++) {
+      float dx = cx + (c - 4) * w * .085f, dy = top + h * (.27f + row * .22f);
+      float dd = hypotf((dx - cx) / (w * .42f), (dy - (cy - h * .05f)) / (h * .5f)), al = .6f * (1 - dd);
+      if (al > .03f) rrect(dx - 1.1f, dy - 1.1f, 2.2f, 2.2f, 1.1f, P->acc, al, 0);
+    }
+  return (int)w;
 }
 static void tick_box(int x, int cy, int on) {
   if (!on) {
@@ -938,6 +1005,7 @@ static char *http_ok_quit(void);
 static int close_ms;
 static float close_shown, close_filled;
 // hold Triangle to select everything here (or clear it all, when all of it is ticked); a tap ticks one
+#define LR_HOLD 450  // ms: holding L2 / R2 this long goes to the first / last item
 #define SA_DELAY 250
 #define SA_HOLD 650
 static float sa_fill; // 0..1 while Triangle is held
@@ -1040,6 +1108,10 @@ static void ghint(int *x, int y, char k, const char *what) {
     *x += bumper(*x, y + 15, 34, "L2") + 8;
     *x += bumper(*x, y + 15, 34, "R2") + 12;
   }
+  else if (k == 'n') { // L1 and R1 together
+    *x += bumper(*x, y + 15, 34, "L1") + 8;
+    *x += bumper(*x, y + 15, 34, "R1") + 12;
+  }
   else {
     glyph_key(*x, y - 2, 34, k);
     *x += 34 + 12;
@@ -1062,8 +1134,44 @@ static long long mono_ms(void) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
+static unsigned *splbuf; // the start-up screen's background: the theme's gradient with all three of its lights
+static void splash_theme(void) { // the theme, before the background service is there to ask
+  FILE *f = fopen(DATA "/settings.ini", "r");
+  if (!f) return;
+  char l[1200];
+  while (fgets(l, sizeof l, f))
+    if (!strncmp(l, "theme=", 6)) {
+      l[strcspn(l, "\r\n")] = 0;
+      for (int i = 0; i < NPALS; i++)
+        if (!strcmp(PALS[i].id, l + 6)) theme = i;
+    }
+  fclose(f);
+}
+static void make_splash_bg(void) {
+  if (!splbuf && !(splbuf = malloc((size_t)W * H * 4))) return;
+  // top right, bottom left, and behind the icon: centre, size, strength
+  const float L[3][5] = {{W * .92f, 0, W * .62f, H * .95f, .75f}, {W * .06f, H, W * .6f, H * .9f, .36f}, {W * .5f, H * .4f, W * .3f, H * .5f, .55f}};
+  float c0[3], c1[3], g[3][3];
+  for (int k = 0; k < 3; k++) {
+    c0[k] = (P->g0 >> (16 - 8 * k)) & 255, c1[k] = (P->g1 >> (16 - 8 * k)) & 255;
+    for (int i = 0; i < 3; i++) g[i][k] = ((i == 2 ? P->glow[0] : P->glow[i]) >> (16 - 8 * k)) & 255;
+  }
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      float t = (x + y) / (float)(W + H), c[3];
+      for (int k = 0; k < 3; k++) c[k] = (c0[k] + (c1[k] - c0[k]) * t) * .8f;
+      for (int i = 0; i < 3; i++) {
+        float dx = (x - L[i][0]) / L[i][2], dy = (y - L[i][1]) / L[i][3], d = dx * dx + dy * dy;
+        if (d >= 1) continue;
+        float s = (1 - d) * (1 - d) * L[i][4]; // smooth to nothing at its edge
+        for (int k = 0; k < 3; k++) c[k] += (g[i][k] - c[k]) * s;
+      }
+      float n = (((x * 73 + y * 151) ^ (x * y)) & 15) / 16.f; // a little noise, so the soft fades don't band
+      splbuf[(size_t)y * W + x] = RGB((int)(c[0] + n), (int)(c[1] + n), (int)(c[2] + n));
+    }
+}
 static void draw_splash(float prog, const char *st, int err) {
-  memcpy(fb, bgbuf, (size_t)W * H * 4);
+  memcpy(fb, splbuf ? splbuf : bgbuf, (size_t)W * H * 4);
   int is = 200, ix = (W - is) / 2, iy = H / 2 - 230;
   blit_logo(ix, iy, is);
   const char *t = "FileDen";
@@ -1074,7 +1182,7 @@ static void draw_splash(float prog, const char *st, int err) {
   else { // indeterminate: a white segment glides across the track, eased, and loops
     float t2 = prog - floorf(prog), e = t2 < .5f ? 4 * t2 * t2 * t2 : 1 - powf(-2 * t2 + 2, 3) / 2;
     int sw = bw * 3 / 10, sx = bx - sw + (int)(e * (bw + sw)), a = sx < bx ? bx : sx, b = sx + sw > bx + bw ? bx + bw : sx + sw;
-    if (b - a >= 2) rrect(a, by, b - a, 8, (b - a) < 8 ? (b - a) / 2.f : 4, 0xffffff, 1, 0);
+    if (b - a >= 2) rrect(a, by, b - a, 8, (b - a) < 8 ? (b - a) / 2.f : 4, C_ACC, 1, 0);
   }
   text((W - text_w(0, 24, st)) / 2, by + 30, 0, 24, err ? 0xffb0b0 : C_MUTED, st);
 }
@@ -1133,9 +1241,49 @@ static void splash_fail(const char *why) { // X retries, O exits
     usleep(16000);
   }
 }
+// The build of the fileden.elf in the app's folder: the text after "FDBUILD:" in it (main.c, BUILD)
+static int bundled_build(char *o, size_t n) {
+  FILE *f = fopen("/app0/sce_sys/fileden.elf", "rb");
+  if (!f) return -1;
+  static const char tag[] = "FDBUILD:";
+  static char io[1 << 16]; // fread, not getc: that needs __srget, which the app runtime hasn't got
+  size_t got, m = 0, k = 0, tl = sizeof tag - 1;
+  int rc = -1;
+  while (rc && (got = fread(io, 1, sizeof io, f)) > 0)
+    for (size_t i = 0; i < got && rc; i++) {
+      char c = io[i];
+      if (m < tl) m = c == tag[m] ? m + 1 : c == tag[0];
+      else if (c && k + 1 < n) o[k++] = c;
+      else o[k] = 0, rc = 0;
+    }
+  fclose(f);
+  return rc;
+}
+// after an update the old background service can still be running (it stays up for the web server): ask it to
+// stop, so the new one is sent. Left alone while it's in the middle of a job.
+static void retire_old_server(void) {
+  char want[80], have[80] = "";
+  resp_t r;
+  if (!port_open() || bundled_build(want, sizeof want)) return;
+  if (http_now("GET", "/api/settings", 0, 0, 0, 1 << 16, &r) || r.status != 200) {
+    resp_free(&r);
+    return;
+  }
+  jstr(r.body, "build", have, sizeof have);
+  resp_free(&r);
+  if (!strcmp(want, have)) return;
+  int busy = http_now("GET", "/api/job", 0, 0, 0, 1 << 16, &r) || r.status != 200 || !r.body || strstr(r.body, "\"state\":\"running\"") || strstr(r.body, "\"state\":\"counting\"");
+  resp_free(&r);
+  slog("background service is another build (%s, the app has %s)%s", have[0] ? have : "older", want, busy ? ": busy, kept" : ": replacing it");
+  if (busy) return;
+  http_now("POST", "/api/quit", "force=1", 7, 0, 4096, &r);
+  resp_free(&r);
+  for (int i = 0; i < 300 && port_open(); i++) splash("Updating background service\x80", 0), usleep(16000);
+}
 static void start_server(void) {
   int sent = 0;
   long long t0 = mono_ms();
+  retire_old_server();
   for (;;) {
     if (wait_server("Starting background service\x80", sent ? 2000 : 300)) break;
     mkdir(DATA, 0777);
@@ -1175,6 +1323,7 @@ static void start_server(void) {
   long long left = SPLASH_MIN_MS - (mono_ms() - t0) - SPLASH_DONE_MS;
   if (left > 0) splash_for("Starting background service\x80", (int)left);
   splash_for("Ready", SPLASH_DONE_MS);
+  free(splbuf), splbuf = 0;
 }
 // on close: ask the payload to stop unless the web server should stay up
 static char *http_ok_quit(void) {
@@ -1189,7 +1338,7 @@ static int scr;
 static float sel_y, shown = 1;
 
 // modal layers over the screen
-enum { M_NONE, M_MENU, M_CONFIRM, M_INFO, M_JOB, M_PERM, M_INTRO };
+enum { M_NONE, M_MENU, M_CONFIRM, M_INFO, M_JOB, M_PERM, M_INTRO, M_LIST };
 static int modal;
 // action menu
 enum { A_OPEN, A_COPY, A_CUT, A_PASTE, A_COPYTO, A_MOVETO, A_RENAME, A_DELETE, A_INFO, A_PERMS, A_COMPRESS,
@@ -1218,11 +1367,32 @@ static char conf_title[300], conf_text[600];
 static int conf_kind; // what X does in the confirm dialog
 enum { C_DELETE, C_DISCARD, C_BINARY };
 
-// on-screen keyboard, with a cursor and file-name friendly keys
-static const char *KB[3][4] = {{"1234567890-", "qwertyuiop_", "asdfghjkl.,", "zxcvbnm()'&"},
-                               {"1234567890-", "QWERTYUIOP_", "ASDFGHJKL.,", "ZXCVBNM()'&"},
-                               {"!@#$%^&*+=~", "[]{}<>;:\"|\\", "/?.,'`()_- ", "0123456789+"}};
+// on-screen keyboard: letters laid out like a real one, with nothing else beside them, and the punctuation
+// names use on a row of its own, around Space
+static const char *KB[3][5] = {{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm", "-_., ()'&"},
+                               {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM", "-_., ()'&"},
+                               {"1234567890", "!@#$%^*+=~", "[]{}<>;:\"", "/\\|?`", "-_., ()'&"}};
 static int kb_open, kb_set, kb_r, kb_c, kb_target, kb_cur;
+static float kb_x; // where Left / Right last left the focus, in keys: Up / Down go to the key nearest to it
+static float kb_key(int r, int c, float *w) { // a key's left edge and width, in keys (rows are 10 wide, centred)
+  int n = (int)strlen(KB[kb_set][r]);
+  *w = KB[kb_set][r][c] == ' ' ? 2 : 1;
+  if (r == 4) return c > 4 ? c + 1 : c; // Space is two keys wide
+  return (10 - n) / 2.f + c;
+}
+static void kb_near(void) {
+  float best = 99, w;
+  for (int c = 0; KB[kb_set][kb_r][c]; c++) {
+    float x = kb_key(kb_r, c, &w), d = fabsf(x + w / 2 - kb_x);
+    if (d < best - .01f) best = d, kb_c = c;
+  }
+}
+static void kb_side(int d) {
+  int n = (int)strlen(KB[kb_set][kb_r]);
+  float w;
+  kb_c = (kb_c + d + n) % n;
+  kb_x = kb_key(kb_r, kb_c, &w) + w / 2;
+}
 enum { KT_NEWDIR, KT_NEWFILE, KT_RENAME, KT_LINE, KT_INSERT, KT_ARCHIVE, KT_MODE, KT_ARCPW, KT_XPW };
 static char kb_buf[4096], kb_title[200];
 
@@ -1240,7 +1410,7 @@ static int nlines, lcap, tsel, ttop, tdirty, tcrlf;
 static char tpath[1300];
 
 static void open_kb(int target, const char *title, const char *init) {
-  kb_target = target, kb_open = 1, kb_set = 0, kb_r = 1, kb_c = 0;
+  kb_target = target, kb_open = 1, kb_set = 0, kb_r = 1, kb_c = 0, kb_x = .5f;
   snprintf(kb_buf, sizeof kb_buf, "%s", init);
   snprintf(kb_title, sizeof kb_title, "%s", title);
   kb_cur = (int)strlen(kb_buf);
@@ -1256,7 +1426,14 @@ static void open_kb(int target, const char *title, const char *init) {
 static void header(const char *title, const char *sub) {
   blit_logo(MX, MY - 4, 60);
   text(MX + 78, MY - 2, 1, 36, C_TEXT, title);
-  text(MX + 80, MY + 42, 0, 19, C_SUB, sub);
+  int sw = text(MX + 80, MY + 42, 0, 19, C_SUB, sub);
+  if (set.sysedit) { // Settings > Unlock system files is on: say so on every screen, so it isn't left on by accident
+    const char *u = "System files unlocked";
+    int ux = MX + 80 + sw + 18, uw = text_w(1, 16, u) + 28;
+    rrect(ux, MY + 40, uw, 28, 14, 0xffb86b, .14f, 0);
+    rrect(ux, MY + 40, uw, 28, 14, 0xffb86b, 1, 1.5f);
+    text(ux + 14, MY + 44, 1, 16, 0xffb86b, u);
+  }
   // web server status, top right
   char a[120];
   int on = set.ok && set.web;
@@ -1265,8 +1442,9 @@ static void header(const char *title, const char *sub) {
   rrect(x - 22, MY + 9, 11, 11, 5.5f, !set.ok ? 0xff6b7d : on ? 0x59d38f : 0x7d8487, 1, 0);
   text(x, MY + 2, 0, 20, C_MUTED, st);
   a[0] = 0;
-  if (on && set.ip[0]) snprintf(a, sizeof a, "%s:%d", set.ip, PORT);
-  else if (set.ok) snprintf(a, sizeof a, "Options \x82 Settings to turn it on");
+  if (on && set.hideip) snprintf(a, sizeof a, "Address hidden");
+  else if (on && set.ip[0]) snprintf(a, sizeof a, "%s:%d", set.ip, PORT);
+  else if (set.ok && !on) snprintf(a, sizeof a, "Options \x82 Settings to turn it on");
   if (a[0]) {
     int aw = text_w(0, 18, a);
     text(W - MX - aw, MY + 32, 0, 18, C_SUB, a);
@@ -1300,8 +1478,10 @@ static void header(const char *title, const char *sub) {
     clip_text(cl, sizeof cl, 0, 15, job.cur[0] ? job.cur : "Working in the background", cw - 44 - rtw - (rtw ? 14 : 0));
     text(cx + 22, cy + 48, 0, 15, C_SUB, cl);
     if (rt[0]) text(cx + cw - 22 - rtw, cy + 48, 0, 15, C_MUTED, rt);
-    const char *tp = "Touchpad: show"; // how to get the big card back
-    text(cx + cw - text_w(0, 15, tp) - 6, cy + ch + 6, 0, 15, C_SUB, tp);
+    // how to get the big card back
+    int tw = text_w(0, 17, "Show progress"), kx = cx + cw - tw - 10 - (int)(20 * 2.3f) - 4;
+    kx += touch_key(kx, cy + ch + 20, 20) + 10;
+    text(kx, cy + ch + 9, 0, 17, C_SUB, "Show progress");
   }
 }
 static void footer_counter(const char *s) { text(W - MX - text_w(0, 20, s), H - MY - 26, 0, 20, C_SUB, s); }
@@ -1460,6 +1640,8 @@ static void draw_browse(void) {
     rrect(W - MX + 20, y, 5, fmaxf(h, 30), 2.5f, 0xffffff, .3f, 0);
   }
 }
+// rows on the Favourites screen: the favourites (or a line saying there are none), "Shortcuts", the shortcuts
+static int fav_slot(int i) { return i < nfavs ? i : (nfavs ? nfavs : 1) + 1 + i - nfavs; }
 static void draw_favs(void) {
   header("FileDen", "v" VERSION " \x82 Favourites");
   draw_tabs();
@@ -1468,40 +1650,55 @@ static void draw_favs(void) {
   char r[80], cl[1200];
   snprintf(r, sizeof r, "%d of 64", nfavs);
   text(W - MX - text_w(0, 20, r), y + 4, 0, 20, C_SUB, r);
-  if (!nfavs) {
+  if (!nrows) {
     const char *e1 = "No favourites yet", *e2 = "Press Square on a file or folder and choose Add to favourites";
     text((W - text_w(1, 32, e1)) / 2, H / 2 + 10, 1, 32, C_TEXT, e1);
     text((W - text_w(0, 22, e2)) / 2, H / 2 + 62, 0, 22, C_MUTED, e2);
     return;
   }
-  int first = fsel - vis / 2;
-  if (first > nfavs - vis) first = nfavs - vis;
+  int fs = fav_slot(fsel), slots = nrows > nfavs ? fav_slot(nrows - 1) + 1 : nfavs, first = fs - vis / 2;
+  if (first > slots - vis) first = slots - vis;
   if (first < 0) first = 0;
-  float want = fsel - first;
+  if (!nfavs && !first) {
+    text(MX + 24, top + 8, 1, 24, C_MUTED, "No favourites yet");
+    text(MX + 24, top + 40, 0, 20, C_SUB, "Press Square on a file or folder and choose Add to favourites");
+  }
+  if (nrows > nfavs) {
+    int hy = top + (fav_slot(nfavs) - 1 - first) * ROW_H;
+    if (hy >= top && hy < top + vis * ROW_H) {
+      text(MX, hy + 28, 1, 24, C_TEXT, "Shortcuts");
+      const char *s = "Hide them in Settings > Browsing";
+      text(W - MX - text_w(0, 20, s), hy + 32, 0, 20, C_SUB, s);
+    }
+  }
+  float want = fs - first;
   sel_y += (want - sel_y) * .35f;
   if (fabsf(want - sel_y) < .01f) sel_y = want;
   rrect(MX - 6, top + sel_y * ROW_H - 6, cw + 12, ROW_H - 10 + 12, 20, P->fglow, .22f, 5);
   rrect(MX, top + sel_y * ROW_H, cw, ROW_H - 10, 16, P->card_f, 1, 0);
   rrect(MX, top + sel_y * ROW_H, cw, ROW_H - 10, 16, P->focus, 1, 2.5f);
-  for (int i = first; i < nfavs && i < first + vis; i++) {
+  for (int i = 0; i < nrows; i++) {
     fav_t *f = &favs[i];
-    int ry = top + (i - first) * ROW_H, cy = ry + (ROW_H - 10) / 2;
+    int sl = fav_slot(i) - first, ry = top + sl * ROW_H, cy = ry + (ROW_H - 10) / 2;
+    if (sl < 0 || sl >= vis) continue;
     if (i != fsel) rrect(MX, ry, cw, ROW_H - 10, 16, P->card, .55f, 0);
     item_t t = {(char *)base_of(f->path), f->dir ? 'd' : 'f', -1, 0, 0, 0, 0, 0, 0};
     draw_icon(MX + 22, cy - 22, kind_of(&t), f->gone);
     int x = MX + 86, pw = 700;
-    clip_text(cl, sizeof cl, 1, 26, strcmp(f->path, "/") ? base_of(f->path) : "Root", cw - (x - MX) - pw - 24);
+    clip_text(cl, sizeof cl, 1, 26, i >= nfavs ? f->label : strcmp(f->path, "/") ? base_of(f->path) : "Root", cw - (x - MX) - pw - 24);
     text(x, cy - 17, 1, 26, f->gone ? C_SUB : C_TEXT, cl);
     char par[1024];
     parent_of(f->path, par, sizeof par);
-    clip_text(cl, sizeof cl, 0, 20, f->gone ? "Not there any more" : par, pw);
+    clip_text(cl, sizeof cl, 0, 20, f->gone ? "Not there any more" : i >= nfavs ? f->path : par, pw);
     text(MX + cw - 24 - text_w(0, 20, cl), cy - 12, 0, 20, f->gone ? 0xffb37a : C_SUB, cl);
   }
 }
 static void footer_favs(void) {
   int x = MX, y = H - MY - 30;
-  if (nfavs) ghint(&x, y, 'x', "Open"), ghint(&x, y, 's', "Menu");
-  ghint_back(&x, y);
+  if (nrows) ghint(&x, y, 'x', "Open"), ghint(&x, y, 's', "Menu");
+  glyph_key(x, y - 2, 34, 'o');
+  x += 34 + 12;
+  x += text(x, y + 4, 0, 19, 0xdfe6f2, "Hold to close") + 30;
   ghint(&x, y, '1', "Tabs");
   ghint(&x, y, 'O', "Settings");
 }
@@ -1527,6 +1724,34 @@ static void selall_chip(int fy) {
   rrect(cx - 12, y + 12, 1.5f, 30, 0, C_LINE, 1, 0);
   glyph_key(cx, y + 11, 32, 't');
   text(cx + 44, y + 16, 0, 19, sa_fill > 0 ? C_TEXT : C_MUTED, lab);
+}
+// L2 / R2: names are grouped by their first letter (digits and symbols together as #). R2 goes to the start
+// of the next group, L2 to the start of this one, or of the one before if already there. In name order
+// that's A, B, C; folders and files are each in order, so it runs through folders first, then files.
+static int letter_of(int i) {
+  unsigned char c = (unsigned char)items[i].name[0];
+  return c >= 'a' && c <= 'z' ? c - 32 : (c >= 'A' && c <= 'Z') || c >= 0x80 ? c : '#';
+}
+static int group_start(int i) {
+  while (i > 0 && letter_of(i - 1) == letter_of(i) && isdir(&items[i - 1]) == isdir(&items[i])) i--;
+  return i;
+}
+static void letter_jump(int d) {
+  int i = sel;
+  if (d > 0) {
+    while (i < nitems && letter_of(i) == letter_of(sel) && isdir(&items[i]) == isdir(&items[sel])) i++;
+    if (i >= nitems) return; // already in the last group
+  } else {
+    i = group_start(sel);
+    if (i == sel) {
+      if (!i) return;
+      i = group_start(i - 1);
+    }
+  }
+  sel = i;
+  char m[8] = "#";
+  if (letter_of(i) != '#') m[0] = (char)letter_of(i);
+  if ((unsigned char)m[0] < 0x80) say(m);
 }
 static void footer_browse(void) {
   int x = MX, y = H - MY - 30;
@@ -2271,7 +2496,7 @@ static void img_load(int idx) {
   img_build();
   if (ext_in(items[idx].name, IMG_WEB)) {
     snprintf(img_msg, sizeof img_msg, "This image type can only be shown in a browser: open http://%s:%d/ on a phone or PC",
-             set.ip[0] ? set.ip : "<PS5-IP>", PORT);
+             IP_SHOWN, PORT);
     return;
   }
   frame(); // "Loading" while the payload converts it
@@ -2446,6 +2671,9 @@ static void icache_put(int i, const unsigned *px) {
   int j = icache_next++ % ICACHE_N;
   free(icache[j].key), free(icache[j].px);
   icache[j].key = kc, icache[j].px = c;
+}
+static void icache_clear(void) { // Settings > Storage > Game icons and names
+  for (int j = 0; j < ICACHE_N; j++) free(icache[j].key), free(icache[j].px), icache[j].key = 0, icache[j].px = 0;
 }
 static void thumb_take(void) { // the worker's answer, if it's in
   if (!tw.busy || !__atomic_load_n(&tw.done, __ATOMIC_ACQUIRE)) return;
@@ -2677,55 +2905,144 @@ static void draw_text(void) {
 }
 
 // ---- settings ----
-static int ssel;
-enum { S_WEB, S_HIDDEN, S_CONFIRM, S_THEME, S_VIEW, S_SOUND, S_ABOUT, NSET };
+// ---- Settings: sections down the left, their settings on the right ----
+// Left goes to the sections, Right (or X) into the settings, Up / Down through either; L1 / R1 change section
+static int ssel, ssec, srail; // the focused row in the section, the section, and 1 while the sections have the focus
+enum { S_WEB, S_HIDDEN, S_CONFIRM, S_SYSEDIT, S_THEME, S_VIEW, S_SOUND, S_ABOUT, S_START, S_HIDEIP, S_THUMBS, S_TITLES, S_SHORT };
+static const struct {
+  const char *name;
+  int rows[6], n;
+} SECS[] = {{"General", {S_WEB, S_START, S_CONFIRM, S_SOUND}, 4},
+            {"Browsing", {S_HIDDEN, S_VIEW, S_SHORT, S_SYSEDIT}, 4},
+            {"Display", {S_THEME, S_HIDEIP}, 2},
+            {"Storage", {S_THUMBS, S_TITLES}, 2},
+            {"About", {S_ABOUT}, 1}};
+#define NSECS ((int)(sizeof SECS / sizeof *SECS))
+static const char *START_NAMES[] = {"Last folder", "Internal", "Favourites"};
+static struct { // Settings > Storage, read when the section opens
+  long long thumbs_bytes;
+  int thumbs_files, titles, ok;
+} cache_info;
+static void load_cache_info(void) {
+  resp_t r;
+  cache_info.ok = 0;
+  if (http("GET", "/api/cache", 0, 0, 0, 4096, &r) || r.status != 200) {
+    resp_free(&r);
+    return;
+  }
+  cache_info.thumbs_bytes = (long long)jnum(r.body, "thumbs_bytes"), cache_info.thumbs_files = (int)jnum(r.body, "thumbs_files");
+  cache_info.titles = (int)jnum(r.body, "titles"), cache_info.ok = 1;
+  resp_free(&r);
+}
+static int fld_x = MX, fld_w = W - 2 * MX; // where draw_field draws: the right of the Settings screen
 static void draw_field(int y, int focused, const char *label, const char *val, const char *desc) {
-  int cw = W - 2 * MX, h = 98;
+  int fx = fld_x, cw = fld_w, h = 88;
   if (focused) {
-    rrect(MX - 6, y - 6, cw + 12, h + 12, 20, P->fglow, .22f, 5);
-    rrect(MX, y, cw, h, 16, P->card_f, 1, 0);
-    rrect(MX, y, cw, h, 16, P->focus, 1, 2.5f);
-  } else rrect(MX, y, cw, h, 16, P->card, .7f, 0);
-  text(MX + 28, y + 15, 1, 26, C_TEXT, label);
-  text(MX + 28, y + 55, 0, 20, C_SUB, desc);
+    rrect(fx - 6, y - 6, cw + 12, h + 12, 20, P->fglow, .22f, 5);
+    rrect(fx, y, cw, h, 16, P->card_f, 1, 0);
+    rrect(fx, y, cw, h, 16, P->focus, 1, 2.5f);
+  } else rrect(fx, y, cw, h, 16, P->card, .7f, 0);
+  text(fx + 28, y + 12, 1, 26, C_TEXT, label);
+  text(fx + 28, y + 50, 0, 20, C_SUB, desc);
   if (val) { // on / off switch, or a value
     int on = !strcmp(val, "On");
     if (!strcmp(val, "On") || !strcmp(val, "Off")) {
-      int sx = MX + cw - 28 - 76, sy = y + h / 2 - 21;
+      int sx = fx + cw - 28 - 76, sy = y + h / 2 - 21;
       rrect(sx, sy, 76, 42, 21, on ? C_ACC : P->surf2, 1, 0);
       if (!on) rrect(sx, sy, 76, 42, 21, C_LINE, 1, 1.5f);
       rrect(on ? sx + 40 : sx + 6, sy + 6, 30, 30, 15, on ? P->on_acc : C_MUTED, 1, 0);
-    } else if (val[0] == '<') { // a choice: < value >, Left / Right change it
-      int vw = text_w(1, 22, val + 1), vx = MX + cw - 28 - 40 - vw;
-      text(vx, y + h / 2 - 13, 1, 22, focused ? C_TEXT : C_MUTED, val + 1);
-      fill_tri(vx - 30, y + h / 2, vx - 18, y + h / 2 - 9, vx - 18, y + h / 2 + 9, focused ? C_ACC : C_SUB);
-      fill_tri(vx + vw + 30, y + h / 2, vx + vw + 18, y + h / 2 - 9, vx + vw + 18, y + h / 2 + 9, focused ? C_ACC : C_SUB);
+    } else if (val[0] == '=') { // a pill that opens a list
+      int vw = text_w(1, 22, val + 1), pw = vw + 78, px = fx + cw - 28 - pw, py = y + h / 2 - 24, ax = px + pw - 32;
+      rrect(px, py, pw, 48, 24, P->surf2, 1, 0);
+      rrect(px, py, pw, 48, 24, focused ? C_ACC : C_LINE, 1, 1.8f);
+      text(px + 24, py + 11, 1, 22, focused ? C_TEXT : C_MUTED, val + 1);
+      line_aa(ax - 7, py + 21, ax, py + 28, 2.5f, focused ? C_ACC : C_SUB);
+      line_aa(ax, py + 28, ax + 7, py + 21, 2.5f, focused ? C_ACC : C_SUB);
     } else if (val[0] == '!') { // a button
-      int bw = text_w(1, 22, val + 1) + 48, bx = MX + cw - 28 - bw, by = y + h / 2 - 24;
+      int bw = text_w(1, 22, val + 1) + 48, bx = fx + cw - 28 - bw, by = y + h / 2 - 24;
       rrect(bx, by, bw, 48, 24, 0xff8a8a, focused ? .2f : 0, 0);
       rrect(bx, by, bw, 48, 24, 0xff8a8a, 1, 1.8f);
       text_c(bx + bw / 2.f, by + 24, 1, 22, 0xff8a8a, val + 1);
-    } else text(MX + cw - 28 - text_w(0, 22, val), y + h / 2 - 12, 0, 22, C_MUTED, val);
+    } else text(fx + cw - 28 - text_w(0, 22, val), y + h / 2 - 12, 0, 22, C_MUTED, val);
+  }
+}
+static void size_text(char *o, size_t n, long long b) {
+  if (b < 1024 * 1024) snprintf(o, n, "%lld KB", (b + 1023) / 1024);
+  else if (b < 1024LL * 1024 * 1024) snprintf(o, n, "%.1f MB", b / 1048576.0);
+  else snprintf(o, n, "%.2f GB", b / 1073741824.0);
+}
+static void draw_row(int y, int id, int focused) {
+  char d[300], v[64];
+  switch (id) {
+  case S_WEB:
+    if (set.ip[0] && !set.hideip) snprintf(d, sizeof d, "On: phones and PCs can use FileDen at http://%s:%d/, even with this app closed", set.ip, PORT);
+    else snprintf(d, sizeof d, "On: phones and PCs can use FileDen on port %d, even with this app closed. Off: only this app", PORT);
+    draw_field(y, focused, "Web server", set.web ? "On" : "Off", d);
+    break;
+  case S_START:
+    snprintf(v, sizeof v, "=%s", START_NAMES[set.start % 3]);
+    draw_field(y, focused, "Open in", v, "Where FileDen starts: the folder you were last in, Internal, or your favourites");
+    break;
+  case S_CONFIRM: draw_field(y, focused, "Ask before deleting", set.confirm ? "On" : "Off", "Deleting can't be undone"); break;
+  case S_SOUND: draw_field(y, focused, "Sounds", snd_mode ? "On" : "Off", "Soft sounds when you move, choose and go back"); break;
+  case S_HIDDEN: draw_field(y, focused, "Show hidden files", set.hidden ? "On" : "Off", "Names that start with a dot"); break;
+  case S_VIEW: draw_field(y, focused, "Grid view", set.grid ? "On" : "Off", "Folders as a grid with picture previews (L3 switches it too)"); break;
+  case S_SHORT: draw_field(y, focused, "Show shortcuts", set.shortcuts ? "On" : "Off", "Game, homebrew and save folders under your favourites"); break;
+  case S_SYSEDIT:
+    draw_field(y, focused, "Unlock system files", set.sysedit ? "On" : "Off",
+               "Change, move and delete PS5 system files and game saves. A wrong change can stop games or the console working");
+    break;
+  case S_THEME:
+    snprintf(v, sizeof v, "=%s", PALS[theme].name);
+    draw_field(y, focused, "Theme", v, "Colours for this app, the web UI and FileDen's icon on the home screen");
+    break;
+  case S_HIDEIP:
+    draw_field(y, focused, "Hide IP address", set.hideip ? "On" : "Off", "Keeps the PS5's address off the screen, for screenshots and streams");
+    break;
+  case S_THUMBS: {
+    char sz[32];
+    size_text(sz, sizeof sz, cache_info.thumbs_bytes);
+    if (!cache_info.ok) snprintf(d, sizeof d, "Saved picture previews, made again when you need them");
+    else if (!cache_info.thumbs_files) snprintf(d, sizeof d, "Saved picture previews: none yet");
+    else snprintf(d, sizeof d, "Saved picture previews: %s in %d files, made again when you need them", sz, cache_info.thumbs_files);
+    draw_field(y, focused, "Picture previews", "!Clear", d);
+    break;
+  }
+  case S_TITLES:
+    if (cache_info.ok) snprintf(d, sizeof d, "%d remembered. Clearing reloads them, for an icon or name that looks out of date", cache_info.titles);
+    else snprintf(d, sizeof d, "Clearing reloads them, for an icon or name that looks out of date");
+    draw_field(y, focused, "Game icons and names", "!Clear", d);
+    break;
+  case S_ABOUT:
+    draw_field(y, focused, "About and controls", "Show the controls", "FileDen v" VERSION " \x82 free software, GPL-3.0 \x82 port 9923 \x82 title ID PPSA99923");
+    break;
   }
 }
 static void draw_settings(void) {
   header("Settings", "FileDen v" VERSION);
-  char d[300];
-  int y = MY + 122, g = 110;
-  if (set.ip[0]) snprintf(d, sizeof d, "On: phones and PCs can use FileDen at http://%s:%d/, even with this app closed. Off: only this app", set.ip, PORT);
-  else snprintf(d, sizeof d, "On: phones and PCs can use FileDen on port %d, even with this app closed. Off: only this app", PORT);
-  char th[64];
-  snprintf(th, sizeof th, "<%s", PALS[theme].name);
-  draw_field(y, ssel == S_WEB, "Web server", set.web ? "On" : "Off", d);
-  draw_field(y + g, ssel == S_HIDDEN, "Show hidden files", set.hidden ? "On" : "Off", "Names that start with a dot");
-  draw_field(y + 2 * g, ssel == S_CONFIRM, "Ask before deleting", set.confirm ? "On" : "Off", "Deleting can't be undone");
-  draw_field(y + 3 * g, ssel == S_THEME, "Theme", th, "Colours for this app and the web UI");
-  draw_field(y + 4 * g, ssel == S_VIEW, "Grid view", set.grid ? "On" : "Off", "Folders as a grid with picture previews (L3 switches it too)");
-  draw_field(y + 5 * g, ssel == S_SOUND, "Sounds", snd_mode ? "On" : "Off", "Soft sounds when you move, choose and go back");
-  draw_field(y + 6 * g, ssel == S_ABOUT, "About and controls", "Show the controls",
-             "FileDen v" VERSION " \x82 free software, GPL-3.0 \x82 port 9923 \x82 title ID PPSA99923");
+  int top = MY + 118, rail = 300, g = 98;
+  // the sections: the focused one is a pill, L1 / R1 move through them
+  for (int i = 0; i < NSECS; i++) {
+    int y = top + i * 70, on = i == ssec;
+    if (on && srail) rrect(MX - 5, y - 5, rail - 20, 66, 33, P->fglow, .22f, 5);
+    if (on) rrect(MX, y, rail - 30, 56, 28, P->card_f, srail ? 1 : .75f, 0);
+    if (on && srail) rrect(MX, y, rail - 30, 56, 28, P->focus, 1, 2.5f);
+    text(MX + 26, y + 14, on ? 1 : 0, 24, on ? C_TEXT : C_MUTED, SECS[i].name);
+  }
+  rrect(MX + rail - 2, top, 1.5f, NSECS * 70 - 14, 0, C_LINE, 1, 0);
+  fld_x = MX + rail + 28, fld_w = W - MX - fld_x;
+  for (int i = 0; i < SECS[ssec].n; i++) draw_row(top + i * g, SECS[ssec].rows[i], !srail && i == ssel);
+  fld_x = MX, fld_w = W - 2 * MX;
   int x = MX, fy = H - MY - 30;
-  ghint(&x, fy, 'x', "Change");
+  int id = SECS[ssec].rows[ssel];
+  if (modal == M_LIST) {
+    ghint(&x, fy, 'v', id == S_THEME ? "Preview" : "Move");
+    ghint(&x, fy, 'x', id == S_THEME ? "Use this theme" : "Choose");
+    ghint(&x, fy, 'o', "Cancel");
+    return;
+  }
+  ghint(&x, fy, 'x', srail ? "Open" : id == S_THUMBS || id == S_TITLES ? "Clear" : id == S_ABOUT ? "Show" : id == S_THEME || id == S_START ? "Choose" : "Change");
+  ghint(&x, fy, 'n', "Section");
   ghint_back(&x, fy);
 }
 
@@ -2733,6 +3050,53 @@ static void draw_settings(void) {
 static void panel(int x, int y, int w, int h) {
   rrect(x, y, w, h, 24, P->top, .985f, 0);
   rrect(x, y, w, h, 24, C_LINE, 1, 1.5f);
+}
+// the list under a setting's pill: Theme (the focused one is shown on the whole screen) or Open in; X keeps the choice
+static int list_sel; // Open in: the focused choice
+static void draw_list(void) {
+  int th = theme_was >= 0, n = th ? NPALS : 3, now = th ? theme_was : set.start % 3, cur = th ? theme : list_sel;
+  int w = th ? 440 : 340, rh = 64, pad = 10, h = n * rh + 2 * pad, x = W - MX - 28 - w, y = MY + 118 + ssel * 98 + 96;
+  panel(x, y, w, h);
+  for (int i = 0; i < n; i++) {
+    int ry = y + pad + i * rh, on = i == cur, cy = ry + rh / 2;
+    if (on) {
+      rrect(x + pad, ry + 2, w - 2 * pad, rh - 4, 30, P->card_f, 1, 0);
+      rrect(x + pad, ry + 2, w - 2 * pad, rh - 4, 30, P->focus, 1, 2.5f);
+    }
+    if (th) { // its background and accent
+      rrect(x + 30, cy - 16, 32, 32, 16, PALS[i].g0, 1, 0);
+      rrect(x + 30, cy - 16, 32, 32, 16, PALS[i].focus, .6f, 1.5f);
+      rrect(x + 50, cy - 16, 32, 32, 16, PALS[i].acc, 1, 0);
+    }
+    text(x + (th ? 102 : 34), cy - 13, on, 24, on ? C_TEXT : C_MUTED, th ? PALS[i].name : START_NAMES[i]);
+    if (i == now) { // the one in use
+      int tx = x + w - 52;
+      line_aa(tx, cy, tx + 7, cy + 7, 3, C_ACC);
+      line_aa(tx + 7, cy + 7, tx + 21, cy - 8, 3, C_ACC);
+    }
+  }
+}
+static void list_press(unsigned k) {
+  int th = theme_was >= 0, d = k == PAD_UP ? -1 : k == PAD_DOWN ? 1 : 0;
+  char f[64];
+  if (d) {
+    if (th) set_theme(PALS[(theme + d + NPALS) % NPALS].id);
+    else list_sel = (list_sel + d + 3) % 3;
+    return;
+  }
+  if (k != PAD_CROSS && k != PAD_CIRCLE && k != PAD_OPTIONS) return;
+  if (th) {
+    snprintf(f, sizeof f, "theme=%s", PALS[theme].id);
+    if (k != PAD_CROSS) set_theme(PALS[theme_was].id);
+    else if (theme != theme_was) {
+      if (api_post("/api/settings", f, 0, 0)) set_theme(PALS[theme_was].id); // not saved: back to the old one
+      else say("Theme: %s. The home screen shows its icon after the PS5 restarts", PALS[theme].name);
+    }
+  } else if (k == PAD_CROSS && list_sel != set.start) {
+    snprintf(f, sizeof f, "start=%d", list_sel);
+    if (!api_post("/api/settings", f, 0, 0)) set.start = list_sel;
+  }
+  theme_was = -1, modal = M_NONE;
 }
 // the controls card: at first start (until X is pressed on it), and from Settings > About
 static void draw_intro(void) {
@@ -2744,7 +3108,7 @@ static void draw_intro(void) {
   static const struct {
     const char *keys, *what;
   } L[] = {{"v", "Move around"}, {"x", "Open"}, {"o", "Up one folder \x82 hold to close"}, {"s", "Menu: copy, move, compress, extract\x80"}, {"t", "Select \x82 hold to select all"}},
-    R[] = {{"12", "Favourites and drives"}, {"34", "First / last item"}, {"L", "Grid or list"}, {"R", "Sort by name, size, date, type"}, {"O", "Settings"}};
+    R[] = {{"12", "Favourites and drives"}, {"34", "Jump by letter \x82 hold: first / last"}, {"L", "Grid or list"}, {"R", "Sort by name, size, date, type"}, {"O", "Settings"}};
   for (int c = 0; c < 2; c++)
     for (int i = 0; i < 5; i++) {
       const char *k = c ? R[i].keys : L[i].keys;
@@ -2757,7 +3121,7 @@ static void draw_intro(void) {
       ghint(&kx, ky, k[0], c ? R[i].what : L[i].what);
     }
   char t[200];
-  if (set.ip[0] && set.web) snprintf(t, sizeof t, "On a phone or PC: http://%s:%d/", set.ip, PORT);
+  if (set.web) snprintf(t, sizeof t, "On a phone or PC: http://%s:%d/", IP_SHOWN, PORT);
   else snprintf(t, sizeof t, "Turn on the web server in Settings to use FileDen from a phone or PC");
   rrect(x + 60, y + 548, w - 120, 1.5f, 0, C_LINE, 1, 0);
   text(x + 60, y + 572, 0, 20, C_MUTED, t);
@@ -2836,7 +3200,6 @@ static void open_menu(void) { // grouped like a desktop context menu; lines betw
   if (one && !nmarked && !arc) ADD(A_OPEN);
   if (arc) ADD(A_XHERE), ADD(A_XTO);
   if (isfile && !nmarked && kind_of(it) != K_TXT) ADD(A_ASTEXT);
-  if (have && !nmarked) ADD(A_SELECT);
   // move things around
   SEP();
   if (have) ADD(A_COPY);
@@ -2853,18 +3216,15 @@ static void open_menu(void) { // grouped like a desktop context menu; lines betw
     resp_free(&r);
     if (undo_what[0]) ADD(A_UNDO);
   }
-  // view
-  SEP();
-  ADD(A_VLIST), ADD(A_VGRID), ADD(A_SORT), ADD(A_REFRESH);
-  // archives, favourites, selection
+  // archives, favourites, selection (select, select all, grid and sort have their own buttons)
   SEP();
   if (have) ADD(A_COMPRESS);
-  if (one) ADD(A_FAV);
-  if (!nmarked && strcmp(cwd, "/")) ADD(A_FAVDIR);
-  if (have && nmarked < nitems) ADD(A_SELALL);
+  if (one) ADD(A_FAV); // the highlighted item; the folder itself only when it's empty
+  else if (!nmarked && strcmp(cwd, "/")) ADD(A_FAVDIR);
   if (nmarked) ADD(A_SELNONE);
   if (nclip) ADD(A_CLIPX);
   if (job.live) ADD(A_JOB);
+  ADD(A_REFRESH);
   // details
   SEP();
   if (one) ADD(A_INFO);
@@ -2878,11 +3238,8 @@ static void open_menu(void) { // grouped like a desktop context menu; lines betw
 }
 static int menu_ok(int a) { return a != A_SEP && !(a == A_PASTE && !nclip); } // can the focus land on it?
 static const char *menu_hint(int a) { // a shortcut, or a tick, on the right
-  if (a == A_SELECT) return "Triangle";
-  if (a == A_SELALL || a == A_SELNONE) return "Hold Triangle";
-  if (a == A_VLIST) return set.grid ? "L3" : "\x01"; // \x01: a tick, drawn
-  if (a == A_VGRID) return set.grid ? "\x01" : "L3";
-  if (a == A_SORT) return "R3";
+  if (a == A_SELNONE && nmarked == nitems) return "Hold Triangle";
+  if (a == A_JOB) return "Touchpad";
   return 0;
 }
 static void menu_first(void) {
@@ -2901,11 +3258,11 @@ static void open_fmt_menu(void) { // Compress: pick the format, then the name
   modal = M_MENU, menu_hl = -1, menu_in = 0;
 }
 static void open_fav_menu(void) {
-  if (!nfavs) return;
+  if (!nrows) return;
   nmenu = 0, msel = 0, mtop = 0, menu_mode = 2;
   if (!favs[fsel].gone) menu[nmenu++] = A_FAV_OPEN;
   if (!favs[fsel].gone && strcmp(favs[fsel].path, "/")) menu[nmenu++] = A_FAV_SHOW;
-  menu[nmenu++] = A_FAV_REMOVE;
+  if (fsel < nfavs) menu[nmenu++] = A_FAV_REMOVE;
   modal = M_MENU, menu_hl = -1, menu_in = 0;
 }
 // a compact card next to the focused item, pointing at it
@@ -2920,9 +3277,13 @@ static void menu_anchor(int *ax, int *ay, int *ah) { // the focused thing on scr
   else *ax = MX + 160, *ay = MY + 180, *ah = 40;
 }
 static void draw_menu(void) {
-  int w = 500, pad = 10, title = menu_mode ? 46 : 0, total = title;
-  for (int i = 0; i < nmenu; i++) total += menu[i] == A_SEP ? MS_H : MI_H;
-  int maxh = H - 2 * MY - 120, h = (total > maxh ? maxh : total) + 2 * pad;
+  int w = 500, pad = 10, title = menu_mode ? 46 : 0, nrow = 0, nsep = 0;
+  for (int i = 0; i < nmenu; i++) menu[i] == A_SEP ? nsep++ : nrow++;
+  // rows get shorter (down to 32) so the whole menu fits on screen; past that it scrolls
+  int maxh = H - 2 * MY - 120, mh = MI_H;
+  if (nrow && title + nsep * MS_H + nrow * mh > maxh) mh = (maxh - title - nsep * MS_H) / nrow;
+  if (mh < 32) mh = 32;
+  int total = title + nsep * MS_H + nrow * mh, h = (total > maxh ? maxh : total) + 2 * pad;
   int ax, ay, ah;
   menu_anchor(&ax, &ay, &ah);
   // beside the item, the arrow on the card's left edge pointing at it; the card slides to stay on screen
@@ -2949,16 +3310,16 @@ static void draw_menu(void) {
     text(x + 26, cy + 8, 1, 20, C_SUB, t);
     cy += title;
   } else if (menu_mode == 2) {
-    clip_text(cl, sizeof cl, 1, 22, base_of(favs[fsel].path), w - 52);
+    clip_text(cl, sizeof cl, 1, 22, fsel >= nfavs ? favs[fsel].label : base_of(favs[fsel].path), w - 52);
     text(x + 26, cy + 8, 1, 20, favs[fsel].gone ? 0xffb37a : C_SUB, cl);
     cy += title;
   }
   // keep the focus in view when the list is taller than the card
   int fy = 0;
-  for (int i = 0; i < msel; i++) fy += menu[i] == A_SEP ? MS_H : MI_H;
+  for (int i = 0; i < msel; i++) fy += menu[i] == A_SEP ? MS_H : mh;
   int view = h - 2 * pad - title, scroll = 0;
   if (total - title > view) {
-    scroll = fy + MI_H / 2 - view / 2;
+    scroll = fy + mh / 2 - view / 2;
     if (scroll < 0) scroll = 0;
     if (scroll > total - title - view) scroll = total - title - view;
   }
@@ -2969,14 +3330,14 @@ static void draw_menu(void) {
   if (fabsf(want - menu_hl) < .5f) menu_hl = want;
   { // the highlight slides from row to row
     float hy = top + menu_hl;
-    if (hy + MI_H > top && hy < bot) {
-      rrect(x + 10, hy + 2, w - 20, MI_H - 4, 12, P->card_f, 1, 0);
-      rrect(x + 10, hy + 2, w - 20, MI_H - 4, 12, P->focus, 1, 2);
+    if (hy >= top - 2 && hy + mh <= bot + 2) {
+      rrect(x + 10, hy + 2, w - 20, mh - 4, 12, P->card_f, 1, 0);
+      rrect(x + 10, hy + 2, w - 20, mh - 4, 12, P->focus, 1, 2);
     }
   }
   for (int i = 0; i < nmenu; i++) {
-    int a = menu[i], rh = a == A_SEP ? MS_H : MI_H;
-    if (ry + rh <= top || ry >= bot) {
+    int a = menu[i], rh = a == A_SEP ? MS_H : mh;
+    if (ry < top || ry + rh > bot) { // only whole rows: nothing spills past the card
       ry += rh;
       continue;
     }
@@ -2988,12 +3349,12 @@ static void draw_menu(void) {
       int ok = menu_ok(a);
       unsigned col = !ok ? C_SUB : a == A_DELETE ? 0xff8a8a : C_TEXT;
       clip_text(cl, sizeof cl, 1, 21, l, w - 150);
-      text(x + 26, ry + 8, 1, 21, col, cl);
+      text(x + 26, ry + (mh - 24) / 2, 1, 21, col, cl);
       if (hint && hint[0] == 1) { // the current view: a tick
-        float tx = x + w - 46, ty = ry + MI_H / 2.f;
+        float tx = x + w - 46, ty = ry + mh / 2.f;
         line_aa(tx, ty, tx + 7, ty + 7, 3, C_ACC);
         line_aa(tx + 7, ty + 7, tx + 20, ty - 8, 3, C_ACC);
-      } else if (hint) text(x + w - 26 - text_w(0, 17, hint), ry + 11, 0, 17, C_MUTED, hint);
+      } else if (hint) text(x + w - 26 - text_w(0, 17, hint), ry + (mh - 18) / 2, 0, 17, C_MUTED, hint);
     }
     ry += rh;
   }
@@ -3126,7 +3487,7 @@ static void draw_job(void) { // the job, centred: Cancel or Minimise (it keeps g
   text(x + w - 40 - text_w(0, 17, t), hy + 6, 0, 17, C_SUB, t);
 }
 static void draw_kb(void) { // keyboard over the bottom of the screen
-  int kw = 1300, kh = 520, kx = (W - kw) / 2, ky = H - MY - 60 - kh;
+  int kw = 1300, kh = 580, kx = (W - kw) / 2, ky = H - MY - 60 - kh;
   panel(kx, ky, kw, kh);
   char kt[300];
   clip_text(kt, sizeof kt, 1, 24, kb_title, kw - 60);
@@ -3148,14 +3509,18 @@ static void draw_kb(void) { // keyboard over the bottom of the screen
   clip_text(after, sizeof after, 0, 24, kb_buf + kb_cur, fx + fw - 14 - cx - 4);
   text(cx + 3, fy + 14, 0, 24, C_TEXT, after);
   if ((now_ms / 500) % 2 == 0) rrect(cx, fy + 12, 2.5f, 32, 1, C_ACC, 1, 0);
-  int cs = 104, gap = 8, gx = kx + (kw - 11 * (cs + gap)) / 2;
-  for (int r = 0; r < 4; r++)
-    for (int c = 0; c < 11; c++) {
-      int x = gx + c * (cs + gap), y = ky + 140 + r * (70 + gap);
+  int cs = 116, gap = 8, gx = kx + (kw - 10 * (cs + gap) + gap) / 2;
+  for (int r = 0; r < 5; r++)
+    for (int c = 0; KB[kb_set][r][c]; c++) {
+      float kwd, kl = kb_key(r, c, &kwd);
+      int x = gx + (int)(kl * (cs + gap)), w = (int)(kwd * (cs + gap)) - gap, y = ky + 138 + r * (62 + gap) + (r == 4 ? 12 : 0);
       char ch[2] = {KB[kb_set][r][c], 0};
       int f = r == kb_r && c == kb_c;
-      rrect(x, y, cs, 70, 12, f ? C_ACC : P->surf2, 1, 0);
-      if (ch[0] != ' ') text_c(x + cs / 2.f, y + 35, 1, 28, f ? P->on_acc : C_TEXT, ch);
+      rrect(x, y, w, 62, 12, f ? C_ACC : r == 4 ? P->surf : P->surf2, 1, 0);
+      if (r == 4 && !f) rrect(x, y, w, 62, 12, C_LINE, 1, 1.5f);
+      const char *lb = ch[0] == ' ' ? "Space" : ch;
+      int px = ch[0] == ' ' ? 20 : 30; // on a common baseline, so _ sits low and ' sits high: centred, _ and - look the same
+      text(x + (w - text_w(1, px, lb)) / 2, y + 31 - px / 2 - 2, 1, px, f ? P->on_acc : C_TEXT, lb);
     }
   int x = kx + 30, y = ky + kh - 52;
   ghint(&x, y, 'x', "Type");
@@ -3168,12 +3533,19 @@ static void draw_kb(void) { // keyboard over the bottom of the screen
 }
 static void draw_toast(void) {
   if (!toast[0] || now_ms > toast_until) return;
-  char cl[400];
+  char cl[400], *after = strchr(toast, '\x03'); // \x03 in a toast: the touchpad, drawn there
+  if (after) *after = 0;
   clip_text(cl, sizeof cl, 1, 22, toast, W - 2 * MX - 80);
-  int w = text_w(1, 22, cl) + 56, x = W / 2 - w / 2, y = kb_open || modal != M_NONE ? MY + 8 : H - MY - 150;
+  int tk = after ? (int)(22 * 2.3f) + 14 : 0, w = text_w(1, 22, cl) + 56 + tk + (after ? text_w(1, 22, after + 1) : 0);
+  int x = W / 2 - w / 2, y = kb_open || modal != M_NONE ? MY + 8 : H - MY - 150;
   rrect(x, y, w, 56, 28, P->card_f, .97f, 0);
   rrect(x, y, w, 56, 28, toast_err ? 0xff8a8a : C_ACC, 1, 1.8f);
-  text(x + 28, y + 14, 1, 22, C_TEXT, cl);
+  int tx = x + 28 + text(x + 28, y + 14, 1, 22, C_TEXT, cl);
+  if (after) {
+    *after = '\x03';
+    tx += 4 + touch_key(tx + 4, y + 28, 22) + 10;
+    text(tx, y + 14, 1, 22, C_TEXT, after + 1);
+  }
 }
 
 // ---- input ----
@@ -3192,11 +3564,20 @@ static void open_item(void) {
   else if (k == K_ARC) {
     open_menu(); // Extract here / Extract to are first
     msel = 0;
-  } else if (k == K_VID) say("Play video and audio from a phone or PC: http://%s:%d/", set.ip[0] ? set.ip : "<PS5-IP>", PORT);
+  } else if (k == K_VID) say("Play video and audio from a phone or PC: http://%s:%d/", IP_SHOWN, PORT);
   else open_menu();
 }
 static void fav_open(int show);
+// Back returns to Favourites from the folder a favourite or shortcut opened, instead of climbing out of it
+static char fav_from[1024];
+static int set_from = SCR_BROWSE; // the screen Settings was opened over
 static void go_up(void) {
+  if (fav_from[0] && !strcmp(cwd, fav_from)) {
+    fav_from[0] = 0;
+    load_favs();
+    scr = SCR_FAVS, shown = 0, sel_y = fav_slot(fsel);
+    return;
+  }
   if (!strcmp(cwd, "/")) return;
   char par[1024], me[256];
   snprintf(me, sizeof me, "%s", base_of(cwd));
@@ -3205,26 +3586,28 @@ static void go_up(void) {
 }
 static void switch_place(int d) { // tabs: Favourites, then the drives
   int n = nplaces + 1, cur = scr == SCR_FAVS ? 0 : cur_place() + 1, nx = (cur + d + n) % n;
+  fav_from[0] = 0;
   if (!nx) {
     load_favs();
     scr = SCR_FAVS, shown = 0, sel_y = 0;
   } else if (!load_dir(places[nx - 1].path, 0)) scr = SCR_BROWSE, shown = 0, sel_y = 0;
 }
 static void fav_open(int show) { // a folder opens; a file opens in its folder (show: just focused there)
-  if (!nfavs) return;
+  if (!nrows) return;
   fav_t *f = &favs[fsel];
   if (f->gone) {
     say_err("It isn't there any more: Square to remove it");
     return;
   }
   if (f->dir && !show) {
-    if (!load_dir(f->path, 0)) scr = SCR_BROWSE, shown = 0, sel_y = 0;
+    if (!load_dir(f->path, 0)) scr = SCR_BROWSE, shown = 0, sel_y = 0, snprintf(fav_from, sizeof fav_from, "%s", cwd);
     return;
   }
   char par[1024], me[300];
   parent_of(f->path, par, sizeof par);
   snprintf(me, sizeof me, "%s", base_of(f->path));
   if (load_dir(par, me)) return;
+  snprintf(fav_from, sizeof fav_from, "%s", cwd);
   scr = SCR_BROWSE, shown = 0, sel_y = 0;
   if (!show && nitems && !strcmp(items[sel].name, me)) open_item();
 }
@@ -3246,7 +3629,7 @@ static void set_toggle(const char *k, int v) {
   snprintf(f, sizeof f, "%s=%d", k, v);
   if (!api_post("/api/settings", f, 0, 0)) {
     load_settings();
-    if (!strcmp(k, "hidden")) refresh();
+    if (!strcmp(k, "hidden") || !strcmp(k, "sysedit")) refresh();
   }
 }
 static void menu_choose(int a) {
@@ -3324,13 +3707,13 @@ static void menu_choose(int a) {
 }
 static void kb_press(unsigned k) {
   size_t n = strlen(kb_buf);
-  if (k == PAD_UP) kb_r = (kb_r + 3) % 4;
-  else if (k == PAD_DOWN) kb_r = (kb_r + 1) % 4;
-  else if (k == PAD_LEFT) kb_c = (kb_c + 10) % 11;
-  else if (k == PAD_RIGHT) kb_c = (kb_c + 1) % 11;
+  if (k == PAD_UP) kb_r = (kb_r + 4) % 5, kb_near();
+  else if (k == PAD_DOWN) kb_r = (kb_r + 1) % 5, kb_near();
+  else if (k == PAD_LEFT) kb_side(-1);
+  else if (k == PAD_RIGHT) kb_side(1);
   else if (k == PAD_CROSS || k == PAD_L1) {
     char ch = k == PAD_L1 ? ' ' : KB[kb_set][kb_r][kb_c];
-    if ((ch != ' ' || k == PAD_L1) && n + 1 < sizeof kb_buf) {
+    if (n + 1 < sizeof kb_buf) {
       memmove(kb_buf + kb_cur + 1, kb_buf + kb_cur, n - kb_cur + 1);
       kb_buf[kb_cur++] = ch;
     }
@@ -3345,7 +3728,7 @@ static void kb_press(unsigned k) {
   } else if (k == PAD_R2 && kb_cur < (int)n) {
     do kb_cur++;
     while (kb_cur < (int)n && ((unsigned char)kb_buf[kb_cur] & 0xc0) == 0x80);
-  } else if (k == PAD_TRIANGLE) kb_set = (kb_set + 1) % 3;
+  } else if (k == PAD_TRIANGLE) kb_set = (kb_set + 1) % 3, kb_near();
   else if (k == PAD_OPTIONS || k == PAD_R1) kb_submit();
   else if (k == PAD_CIRCLE) kb_open = 0;
 }
@@ -3374,6 +3757,10 @@ static void press(unsigned k) { // k is a single button; O arrives here only as 
     else if (k == PAD_TRIANGLE && menu_mode == 0 && nitems) modal = M_NONE, menu_choose(A_SELECT);
     else if (k == PAD_CIRCLE && menu_mode == 1) open_menu(), menu_first(); // back to the actions
     else if (k == PAD_CIRCLE || k == PAD_SQUARE) modal = M_NONE;
+    return;
+  }
+  if (modal == M_LIST) {
+    list_press(k);
     return;
   }
   if (modal == M_PERM) {
@@ -3415,7 +3802,11 @@ static void press(unsigned k) { // k is a single button; O arrives here only as 
       if (!http("POST", "/api/cancel", k == PAD_TRIANGLE ? "all=1" : "x=1", k == PAD_TRIANGLE ? 5 : 3, 0, 4096, &r)) resp_free(&r);
       if (k == PAD_TRIANGLE) say("Cancelled, and the queue cleared");
     }
-    if (k == PAD_CIRCLE || k == PAD_TOUCH) modal = M_NONE, job.shown = 0, job.minimised = 1;
+    if (k == PAD_CIRCLE || k == PAD_TOUCH) {
+      static int told;
+      modal = M_NONE, job.shown = 0, job.minimised = 1;
+      if (told++ < 3) say("Still running in the background \x03 to see its progress");
+    }
     return;
   }
   if (k == PAD_TOUCH) { // the touchpad brings the minimised job back
@@ -3445,9 +3836,9 @@ static void press(unsigned k) { // k is a single button; O arrives here only as 
     } else if (k == PAD_SQUARE) open_menu();
     else if (k == PAD_L1) switch_place(-1);
     else if (k == PAD_R1) switch_place(1);
-    else if (k == PAD_L2 && nitems) sel = 0;
-    else if (k == PAD_R2 && nitems) sel = nitems - 1;
-    else if (k == PAD_OPTIONS) scr = SCR_SETTINGS, ssel = 0, shown = 0, load_settings();
+    else if (k == PAD_L2 && nitems) letter_jump(-1);
+    else if (k == PAD_R2 && nitems) letter_jump(1);
+    else if (k == PAD_OPTIONS) set_from = scr, scr = SCR_SETTINGS, ssel = 0, srail = 1, shown = 0, load_settings();
   } else if (scr == SCR_IMAGE) {
     if (k == PAD_CIRCLE && img_actual) img_actual = 0, img_load(img_idx); // back to the fitted picture
     else if (k == PAD_CIRCLE) {
@@ -3500,36 +3891,51 @@ static void press(unsigned k) { // k is a single button; O arrives here only as 
   } else if (scr == SCR_PICK) {
     pick_press(k);
   } else if (scr == SCR_FAVS) {
-    if (k == PAD_UP && nfavs) fsel = (fsel + nfavs - 1) % nfavs;
-    else if (k == PAD_DOWN && nfavs) fsel = (fsel + 1) % nfavs;
-    else if (k == PAD_L2 && nfavs) fsel = 0;
-    else if (k == PAD_R2 && nfavs) fsel = nfavs - 1;
+    if (k == PAD_UP && nrows) fsel = (fsel + nrows - 1) % nrows;
+    else if (k == PAD_DOWN && nrows) fsel = (fsel + 1) % nrows;
+    else if (k == PAD_L2 && nrows) fsel = 0;
+    else if (k == PAD_R2 && nrows) fsel = nrows - 1;
     else if (k == PAD_CROSS) fav_open(0);
     else if (k == PAD_SQUARE) open_fav_menu();
-    else if (k == PAD_CIRCLE) scr = SCR_BROWSE, shown = 0;
-    else if (k == PAD_L1) switch_place(-1);
+    else if (k == PAD_L1) switch_place(-1); // O: a tab, like a drive's root, so there is nothing to go back to
     else if (k == PAD_R1) switch_place(1);
-    else if (k == PAD_OPTIONS) scr = SCR_SETTINGS, ssel = 0, shown = 0, load_settings();
+    else if (k == PAD_OPTIONS) set_from = scr, scr = SCR_SETTINGS, ssel = 0, srail = 1, shown = 0, load_settings();
   } else if (scr == SCR_SETTINGS) {
-    if (k == PAD_UP) ssel = (ssel + NSET - 1) % NSET;
-    else if (k == PAD_DOWN) ssel = (ssel + 1) % NSET;
-    else if (k == PAD_CIRCLE || k == PAD_OPTIONS) scr = SCR_BROWSE, shown = 0;
-    else if (k == PAD_CROSS || k == PAD_LEFT || k == PAD_RIGHT) {
-      if (ssel == S_WEB) {
+    int n = SECS[ssec].n, id = SECS[ssec].rows[ssel];
+    int step = k == PAD_L1 || (srail && k == PAD_UP) ? NSECS - 1 : k == PAD_R1 || (srail && k == PAD_DOWN) ? 1 : 0;
+    if (step) {
+      ssec = (ssec + step) % NSECS, ssel = 0;
+      if (SECS[ssec].rows[0] == S_THUMBS) load_cache_info();
+    } else if (k == PAD_CIRCLE || k == PAD_OPTIONS) scr = set_from, shown = 0;
+    else if (srail) {
+      if (k == PAD_RIGHT || k == PAD_CROSS) srail = 0;
+    } else if (k == PAD_LEFT) srail = 1;
+    else if (k == PAD_UP) ssel = (ssel + n - 1) % n;
+    else if (k == PAD_DOWN) ssel = (ssel + 1) % n;
+    else if (k == PAD_CROSS) {
+      if (id == S_WEB) {
         set_toggle("web", !set.web);
-        say(set.web ? "Web server on: open http://%s:%d/ on your phone" : "Web server off: only this app can use FileDen",
-            set.ip[0] ? set.ip : "<PS5-IP>", PORT);
-      } else if (ssel == S_HIDDEN) set_toggle("hidden", !set.hidden);
-      else if (ssel == S_CONFIRM) set_toggle("confirm", !set.confirm);
-      else if (ssel == S_VIEW) set_toggle("grid", !set.grid);
-      else if (ssel == S_THEME) {
-        int t = (theme + (k == PAD_LEFT ? NPALS - 1 : 1)) % NPALS;
-        char f[64];
-        snprintf(f, sizeof f, "theme=%s", PALS[t].id);
-        if (!api_post("/api/settings", f, 0, 0)) set_theme(PALS[t].id);
-      } else if (ssel == S_ABOUT) {
-        if (k == PAD_CROSS) modal = M_INTRO;
-      } else if (ssel == S_SOUND) {
+        say(set.web ? "Web server on: open http://%s:%d/ on your phone" : "Web server off: only this app can use FileDen", IP_SHOWN, PORT);
+      } else if (id == S_HIDDEN) set_toggle("hidden", !set.hidden);
+      else if (id == S_SHORT) set_toggle("shortcuts", !set.shortcuts), load_favs();
+      else if (id == S_CONFIRM) set_toggle("confirm", !set.confirm);
+      else if (id == S_SYSEDIT) {
+        set_toggle("sysedit", !set.sysedit);
+        say(set.sysedit ? "System files unlocked: keep a copy of anything before you change it" : "System files locked again");
+      } else if (id == S_VIEW) set_toggle("grid", !set.grid);
+      else if (id == S_THEME) theme_was = theme, modal = M_LIST;
+      else if (id == S_START) list_sel = set.start % 3, modal = M_LIST;
+      else if (id == S_HIDEIP) set_toggle("hideip", !set.hideip);
+      else if (id == S_THUMBS || id == S_TITLES) {
+        if (!api_post("/api/cache", id == S_THUMBS ? "clear=thumbs" : "clear=titles", 0, 0)) {
+          if (id == S_TITLES) icache_clear(), refresh();
+          else thumbs_reset();
+          say(id == S_THUMBS ? "Picture previews cleared: they're made again as you browse" : "Game icons and names cleared: they load again as you browse");
+        }
+        load_cache_info();
+      } else if (id == S_ABOUT) {
+        modal = M_INTRO;
+      } else if (id == S_SOUND) {
         char f[32];
         snprintf(f, sizeof f, "sound=%d", !snd_mode);
         if (!api_post("/api/settings", f, 0, 0)) snd_mode = !snd_mode;
@@ -3560,7 +3966,7 @@ static void frame(void) {
   }
   if (job.live && job.shown && modal == M_NONE && !kb_open) modal = M_JOB;
   if (modal == M_JOB && !job.live) modal = M_NONE;
-  if (modal != M_NONE || kb_open) dim_screen(110);
+  if ((modal != M_NONE && modal != M_LIST) || kb_open) dim_screen(110); // the theme list shows the theme as it is
   if (kb_open) draw_kb();
   else if (modal == M_MENU) draw_menu();
   else if (modal == M_CONFIRM) draw_confirm();
@@ -3568,6 +3974,7 @@ static void frame(void) {
   else if (modal == M_PERM) draw_perm();
   else if (modal == M_JOB) draw_job();
   else if (modal == M_INTRO) draw_intro();
+  else if (modal == M_LIST) draw_list();
   else if (scr == SCR_BROWSE) footer_browse();
   else if (scr == SCR_FAVS) footer_favs();
   draw_toast();
@@ -3598,10 +4005,10 @@ int main(void) {
   if (!fb) halt("FileDen: out of memory");
   stbtt_InitFont(&font[0], Figtree_Regular_ttf, 0);
   stbtt_InitFont(&font[1], Figtree_SemiBold_ttf, 0);
-  int lw, lh, ln;
-  logo = (unsigned *)stbi_load_from_memory(logo192_png, logo192_png_len, &lw, &lh, &ln, 4);
-  logo_n = lw;
+  splash_theme();
   make_bg();
+  load_logo();
+  make_splash_bg();
   sceUserServiceInitialize(0);
   scePadInit();
   start_server();
@@ -3609,15 +4016,18 @@ int main(void) {
   snd_start();
   load_places();
   load_favs();
-  if (load_dir("/data", 0) && nplaces) load_dir(places[0].path, 0);
+  // Settings > Open in: the last folder (if it's still there), Internal, or Favourites
+  if (!(set.start == 0 && set.lastdir[0] && !load_dir(set.lastdir, 0)) && load_dir("/data", 0) && nplaces) load_dir(places[0].path, 0);
+  if (set.start == 2) scr = SCR_FAVS, sel_y = 0;
   poll_job();
   jp_start();
   ui_thread = pthread_self(), ui_ready = 1; // from here, requests run beside the drawing
   if (set.intro) modal = M_INTRO;            // first start: the controls
   unsigned prev = ~0u; // ignore buttons still held from the splash
   unsigned long long o_since = 0, t_since = 0, last_set = 0, rep_at = 0;
-  int t_all = 0, t_dir = 0;
-  unsigned rep_key = 0;
+  int t_all = 0, t_dir = 0, lr_done = 0;
+  unsigned rep_key = 0, lr_key = 0;
+  unsigned long long lr_since = 0;
   for (;;) { // never return: returning from main crashes an app process
     now_ms = sceKernelGetProcessTime() / 1000;
     unsigned b = pad_buttons(), down = b & ~prev, up = prev & ~b;
@@ -3625,6 +4035,16 @@ int main(void) {
     down |= pending_down, pending_down = 0; // pressed while a request was on its way
     int sa_here = scr == SCR_BROWSE && modal == M_NONE && !kb_open && nitems;
     if ((down & PAD_TRIANGLE) && sa_here) t_since = now_ms, t_all = nmarked == nitems, t_dir = thumbs_gen;
+    // L2 / R2 in a folder: a tap jumps a letter, holding goes to the first / last item
+    int lr_here = scr == SCR_BROWSE && modal == M_NONE && !kb_open;
+    if (lr_here && (down & (PAD_L2 | PAD_R2))) lr_key = down & PAD_L2 ? PAD_L2 : PAD_R2, lr_since = now_ms, lr_done = 0, down &= ~(PAD_L2 | PAD_R2);
+    if (lr_key && (!lr_here || !(b & lr_key))) { // let go (or left the folder)
+      if (lr_here && !lr_done && now_ms - lr_since < LR_HOLD) press(lr_key);
+      lr_key = 0;
+    } else if (lr_key && !lr_done && now_ms - lr_since >= LR_HOLD) {
+      lr_done = 1;
+      if (nitems) sel = lr_key == PAD_L2 ? 0 : nitems - 1, sfx(SFX_MOVE), last_input_ms = now_ms;
+    }
     static const unsigned keys[] = {PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_CROSS, PAD_SQUARE, PAD_TRIANGLE,
                                     PAD_OPTIONS, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_R3, PAD_L3, PAD_TOUCH};
     for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)

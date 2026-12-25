@@ -48,6 +48,23 @@ int main(void) {
   CHECK(fs_guard_entry("/system_data/priv/mms/app.db") == -FS_ESYSTEM && fs_guard_entry("/user/home/1000/savedata") == -FS_ESYSTEM);
   CHECK(fs_guard_entry("/user/app") && !fs_guard_entry("/user/app/PPSA01234"));
   CHECK(fs_guard_write("/system") && fs_guard_write("/dev") && fs_guard_write("/mnt") && !fs_guard_write("/data"));
+  { // Settings > Unlock system files
+    const char *g = "/user/home/1000/savedata_prospero/PPSA14299", *f = "/user/home/1000/savedata_prospero/PPSA14299/sdimg_SAVE0";
+    char m[300];
+    CHECK(fs_guard_write(g) && fs_guard_entry(f) && fs_is_system(f)); // off: locked
+    fs_system_msg(m, sizeof m);
+    CHECK(strstr(m, "Unlock system files") != 0);
+    fs_system_open = 1;
+    CHECK(!fs_guard_write(g) && !fs_guard_entry(f) && !fs_is_system(f) && !fs_guard_entry(g));
+    CHECK(!fs_guard_entry("/system_data/priv/mms/app.db") && !fs_guard_write("/user/settings") && !fs_guard_write("/system"));
+    CHECK(fs_guard_entry("/dev/sflash0") && fs_guard_write("/dev") && fs_is_system("/dev/x")); // never /dev
+    fs_system_msg(m, sizeof m);
+    CHECK(strstr(m, "/dev") != 0);
+    CHECK(fs_guard_entry("/") && fs_guard_entry("/data") && fs_guard_entry("/user/app") && fs_guard_write("/mnt")); // still stay put
+    CHECK(!fs_guard_entry("/user/app/PPSA01234"));
+    fs_system_open = 0;
+    CHECK(fs_guard_entry(f) && fs_guard_write(g));
+  }
 
   char root[] = "/tmp/fileden-test-XXXXXX", p[1100], q[1100], o[4096];
   if (!mkdtemp(root)) return 1;

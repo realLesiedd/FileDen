@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.0.2
+
+**New**
+- Settings › Unlock system files (off by default): change, move and delete PS5 system files and game saves,
+  for example moving a save between two versions of a game. `/dev` and the console's own top folders stay
+  locked, and a "System files unlocked" badge shows at the top while it's on
+- Web UI: upload whole folders, by dragging them in or with Upload folder. If the folder is already there,
+  choose to replace its files or keep both
+- L2 / R2 jump to the previous / next letter; hold them for the first / last item (idea from
+  [hsniq007](https://github.com/darkxex/ps5-homebrew-catalog/discussions/1127))
+- Settings in sections (General, Browsing, Display, Storage, About; L1 / R1 move between them), with new ones:
+  Open in (the last folder, Internal or Favourites), Hide IP address, and Storage to see and clear the picture
+  previews and the remembered game icons and names
+- Shortcuts under the favourites to the folders games, homebrew and saves are in, with each user's saves by
+  name; only folders that exist are listed (Settings > Browsing > Show shortcuts turns them off)
+- The left stick works everywhere the d-pad does
+- Pick a theme from a list that shows each one on the whole screen as you move through it
+- The theme now colours FileDen's icon too: in the app, in the web UI and on the home screen (there after the
+  PS5 restarts), and the start-up screen has a new background in the theme's colours
+
+**Better**
+- The on-screen keyboard is laid out like a real one: punctuation has its own row at the bottom, with a Space key,
+  so `-` and `_` aren't next to the letters any more
+- Shorter menu: Select, Select all, view and sort are left to their own buttons, and the menu always fits on
+  screen (idea from hsniq007)
+- One favourites entry in the menu instead of two (the folder itself is offered when it's empty)
+- Minimising a job says the touchpad brings it back, with a touchpad icon under the small progress card
+  (idea from hsniq007)
+
+**Fixed**
+- Back returns to Favourites from a folder you opened there, and Settings closes to the screen it was opened from;
+  both used to land in the file list
+- After an update the old background service could keep running, so new features did nothing until the PS5 was
+  restarted. The app now replaces it when it opens
+- Works on firmware 14.40 and 14.42: built with the payload SDK that knows them (the background service
+  stopped straight away, "The background service didn't start")
+- Dropping a folder into the web UI failed with "Connection lost"
+  ([#1](https://github.com/realLesiedd/FileDen/issues/1), reported by CorpseSlayer), and an upload that misses anything now says what and how many
+- The menu ran off the bottom of the screen when it had a lot in it
+
 ## 0.0.1
 
 First release.

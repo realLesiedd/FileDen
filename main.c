@@ -5,6 +5,7 @@
 // 127.0.0.1 only and quits when the app closes; with it on it listens on the
 // network too and keeps running, so a phone or PC can manage files on its own.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <dirent.h>
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -29,15 +30,20 @@
 #include "fsops.h"
 #include "archive.h"
 #include "image.h"
+#include "title.h"
 #include "index_html.h"
 #include "app/logo.h"
 #include "web_fonts.h"
 #include "version.h"
 
 #define PORT 9923
+#define TITLE_ID "PPSA99923" // the app's title ID (sce_sys/param.json)
 #define MAX_FORM (1 << 20)   // form posts (path lists can be long)
 #define MAX_SAVE (16 << 20)  // text editor saves
 static char DATA[256] = "/data/fileden";
+// which build this is: the app looks for this text in its own copy of fileden.elf, and replaces a running
+// background service that says something else (CMakeLists.txt compiles this file again when any other changes)
+static const char BUILD[] = "FDBUILD:" VERSION " " __DATE__ " " __TIME__;
 
 // ---- settings: /data/fileden/settings.ini ----
 static struct {
@@ -49,10 +55,15 @@ static struct {
   int sound;      // the TV app's menu sounds
   int intro;      // the TV app shows its controls card at start (until X is pressed on it)
   int sort;       // the TV app's order: 0 name, 1 size, 2 date, 3 type
-} S = {1, 0, 1, "montane-mint", 0, 1, 1, 0};
+  int sysedit;    // Settings > Unlock system files (fs_system_open)
+  int start;      // the TV app opens in: 0 the last folder, 1 Internal (/data), 2 Favourites
+  int hideip;     // the TV app and the web UI don't show the PS5's address (for screenshots and streams)
+  char lastdir[1024]; // the TV app's last folder, for start = 0
+  int shortcuts;  // the game and save folders under the favourites
+} S = {1, 0, 1, "montane-mint", 0, 1, 1, 0, 0, 0, 0, "", 1};
 static pthread_mutex_t set_mu = PTHREAD_MUTEX_INITIALIZER;
 static void settings_load(void) {
-  char p[300], l[200];
+  char p[300], l[1100];
   snprintf(p, sizeof p, "%s/settings.ini", DATA);
   FILE *f = fopen(p, "r");
   if (!f) return;
@@ -65,9 +76,15 @@ static void settings_load(void) {
     else if (sscanf(l, "sound=%d", &v) == 1) S.sound = !!v;
     else if (sscanf(l, "intro=%d", &v) == 1) S.intro = !!v;
     else if (sscanf(l, "sort=%d", &v) == 1) S.sort = v & 3;
+    else if (sscanf(l, "sysedit=%d", &v) == 1) S.sysedit = !!v;
+    else if (sscanf(l, "start=%d", &v) == 1) S.start = v >= 0 && v <= 2 ? v : 0;
+    else if (sscanf(l, "hideip=%d", &v) == 1) S.hideip = !!v;
+    else if (sscanf(l, "shortcuts=%d", &v) == 1) S.shortcuts = !!v;
+    else if (!strncmp(l, "lastdir=", 8)) snprintf(S.lastdir, sizeof S.lastdir, "%.*s", (int)strcspn(l + 8, "\r\n"), l + 8);
     else if (!strncmp(l, "theme=", 6)) snprintf(S.theme, sizeof S.theme, "%.*s", (int)strcspn(l + 6, "\r\n"), l + 6);
   }
   fclose(f);
+  fs_system_open = S.sysedit;
 }
 static void settings_save(void) {
   char p[300], t[300];
@@ -75,9 +92,67 @@ static void settings_save(void) {
   snprintf(t, sizeof t, "%s/settings.tmp", DATA);
   FILE *f = fopen(t, "w");
   if (!f) return;
-  fprintf(f, "web=%d\nhidden=%d\nconfirm=%d\ntheme=%s\ngrid=%d\nsound=%d\nintro=%d\nsort=%d\n", S.web, S.hidden, S.confirm, S.theme, S.grid,
-          S.sound, S.intro, S.sort);
+  fprintf(f, "web=%d\nhidden=%d\nconfirm=%d\ntheme=%s\ngrid=%d\nsound=%d\nintro=%d\nsort=%d\nsysedit=%d\nstart=%d\nhideip=%d\nshortcuts=%d\nlastdir=%s\n",
+          S.web, S.hidden, S.confirm, S.theme, S.grid, S.sound, S.intro, S.sort, S.sysedit, S.start, S.hideip, S.shortcuts, S.lastdir);
   if (!fclose(f)) rename(t, p);
+}
+
+// ---- the home-screen icon follows the theme (Settings > Theme) ----
+#include "theme_icons.h"
+static const struct {
+  const char *id;
+  const unsigned char *png;
+  const unsigned *len;
+} ICONS[] = {{"montane-mint", montane_mint_png, &montane_mint_png_len}, {"classic", classic_png, &classic_png_len},
+             {"slate", slate_png, &slate_png_len}, {"ember", ember_png, &ember_png_len}, {"ocean", ocean_png, &ocean_png_len}};
+// the console keeps each app's home-screen icon in /user/appmeta/<title ID>/icon0.png; swap ours there. The
+// home screen has its own copy in memory, so it shows the new one after the console restarts
+// (written beside it and renamed over it, so a cut-off write never leaves half an icon)
+static void icon_write(const char *dir, const unsigned char *png, size_t len) {
+  char p[1200], t[1220];
+  struct stat st;
+  if (stat(dir, &st) || !S_ISDIR(st.st_mode)) return;
+  snprintf(p, sizeof p, "%s/icon0.png", dir);
+  snprintf(t, sizeof t, "%s/icon0.png.fileden", dir);
+  FILE *f = fopen(p, "rb"); // only where there's an icon already, and only if it's another one
+  if (!f) return;
+  unsigned char *now = malloc(len + 1);
+  int same = now && fread(now, 1, len + 1, f) == len && !memcmp(now, png, len);
+  free(now), fclose(f);
+  if (same || !(f = fopen(t, "wb"))) return;
+  size_t n = fwrite(png, 1, len, f);
+  if (fclose(f) || n != len || rename(t, p)) unlink(t);
+  else chmod(p, 0777);
+}
+// and in the app's own folder under /data/homebrew (the one whose sce_sys/param.json has our title ID),
+// where ShadowMountPlus takes it from when it adds the app again
+static void icon_homebrew(const unsigned char *png, size_t len) {
+  DIR *d = opendir("/data/homebrew");
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (e->d_name[0] == '.') continue;
+    char pj[1200], b[4096];
+    snprintf(pj, sizeof pj, "/data/homebrew/%s/sce_sys/param.json", e->d_name);
+    FILE *f = fopen(pj, "r");
+    if (!f) continue;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    if (strstr(b, "\"" TITLE_ID "\"")) snprintf(pj, sizeof pj, "/data/homebrew/%s/sce_sys", e->d_name), icon_write(pj, png, len);
+  }
+  closedir(d);
+}
+static void theme_icon(const char *theme) {
+  for (size_t i = 0; i < sizeof ICONS / sizeof *ICONS; i++) {
+    if (strcmp(ICONS[i].id, theme)) continue;
+    icon_write("/user/appmeta/" TITLE_ID, ICONS[i].png, *ICONS[i].len);
+    icon_write("/user/appmeta/external/" TITLE_ID, ICONS[i].png, *ICONS[i].len);
+    icon_write("/user/app/" TITLE_ID, ICONS[i].png, *ICONS[i].len); // the console may draw it from here instead
+    icon_write("/user/app/" TITLE_ID "/sce_sys", ICONS[i].png, *ICONS[i].len);
+    icon_homebrew(ICONS[i].png, *ICONS[i].len);
+    return;
+  }
 }
 
 // ---- favourites: /data/fileden/favourites.txt, one path per line, shared by the app and the web UI ----
@@ -479,7 +554,11 @@ static void handle(req_t *r) {
     return;
   }
   if (!strcmp(path, "/icon.png")) {
-    reply(c, 200, "image/png", "Cache-Control: max-age=86400\r\n", logo192_png, logo192_png_len);
+    const unsigned char *b = logo192_png;
+    size_t n = logo192_png_len;
+    for (size_t i = 0; i < sizeof LOGOS / sizeof *LOGOS; i++)
+      if (!strcmp(LOGOS[i].id, S.theme)) b = LOGOS[i].png, n = *LOGOS[i].len;
+    reply(c, 200, "image/png", "Cache-Control: no-cache\r\n", b, n);
     return;
   }
   if (!strcmp(path, "/f400.woff2")) {
@@ -495,12 +574,22 @@ static void handle(req_t *r) {
     return;
   }
   if (!strcmp(path, "/api/settings") && !post) {
-    char ip[64];
+    char ip[64], ld[2200];
     local_ip(ip, sizeof ip);
     pthread_mutex_lock(&set_mu);
-    snprintf(o, sizeof o, "{\"web\":%d,\"hidden\":%d,\"confirm\":%d,\"grid\":%d,\"sound\":%d,\"intro\":%d,\"sort\":%d,\"theme\":\"%s\",\"ip\":\"%s\",\"port\":%d,\"version\":\"" VERSION "\"}",
-             S.web, S.hidden, S.confirm, S.grid, S.sound, S.intro, S.sort, S.theme, ip, PORT);
+    fs_json_str(ld, sizeof ld, S.lastdir);
+    snprintf(o, sizeof o, "{\"web\":%d,\"hidden\":%d,\"confirm\":%d,\"grid\":%d,\"sound\":%d,\"intro\":%d,\"sort\":%d,\"sysedit\":%d,"
+             "\"start\":%d,\"hideip\":%d,\"shortcuts\":%d,\"lastdir\":%s,\"build\":\"%s\",\"theme\":\"%s\",\"ip\":\"%s\",\"port\":%d,\"version\":\"" VERSION "\"}",
+             S.web, S.hidden, S.confirm, S.grid, S.sound, S.intro, S.sort, S.sysedit, S.start, S.hideip, S.shortcuts, ld, BUILD + 8, S.theme, ip, PORT);
     pthread_mutex_unlock(&set_mu);
+    reply_json(c, 200, o);
+    return;
+  }
+  if (!strcmp(path, "/api/cache") && !post) { // Settings > Storage
+    long long b;
+    int n;
+    img_cache_stats(&b, &n);
+    snprintf(o, sizeof o, "{\"thumbs_bytes\":%lld,\"thumbs_files\":%d,\"titles\":%d}", b, n, title_cache_count());
     reply_json(c, 200, o);
     return;
   }
@@ -518,6 +607,14 @@ static void handle(req_t *r) {
     char *j = fs_places(field_int(q, "tsv", 0));
     if (!j) FAIL(500, "Out of memory");
     reply(c, 200, "application/json", 0, j, strlen(j));
+    free(j);
+    return;
+  }
+  if (!strcmp(path, "/api/shortcuts")) {
+    int tsv = field_int(q, "tsv", 0);
+    char *j = S.shortcuts ? fs_shortcuts(tsv) : strdup(tsv ? "" : "[]"); // Settings > Show shortcuts
+    if (!j) FAIL(500, "Out of memory");
+    reply(c, 200, tsv ? "text/tab-separated-values; charset=utf-8" : "application/json", 0, j, strlen(j));
     free(j);
     return;
   }
@@ -584,7 +681,22 @@ static void handle(req_t *r) {
     char dir[1200], *s = strrchr(a, '/');
     snprintf(dir, sizeof dir, "%.*s", s == a ? 1 : (int)(s - a), a);
     if (!fs_name_ok(s + 1)) FAIL(400, "Bad file name");
-    int rc = fs_guard_write(dir);
+    int rc;
+    if (field_int(q, "mkdirs", 0)) { // a file from a dropped folder: make the folders it sits in first
+      char e[1200];
+      snprintf(e, sizeof e, "%s", dir);
+      struct stat st;
+      while (strcmp(e, "/") && stat(e, &st)) { // the deepest folder that's already there decides
+        char *k = strrchr(e, '/');
+        if (k == e) k[1] = 0;
+        else *k = 0;
+      }
+      if ((rc = fs_guard_write(e)) || (rc = fs_mkdirs(dir))) {
+        reply_rc(c, rc);
+        return;
+      }
+    }
+    rc = fs_guard_write(dir);
     if (rc) {
       reply_rc(c, rc);
       return;
@@ -725,12 +837,30 @@ static void handle(req_t *r) {
     S.sound = field_int(in, "sound", S.sound) ? 1 : 0;
     S.intro = field_int(in, "intro", S.intro) ? 1 : 0;
     S.sort = field_int(in, "sort", S.sort) & 3;
+    S.sysedit = field_int(in, "sysedit", S.sysedit) ? 1 : 0;
+    fs_system_open = S.sysedit;
+    int st = field_int(in, "start", S.start);
+    S.start = st >= 0 && st <= 2 ? st : S.start;
+    S.hideip = field_int(in, "hideip", S.hideip) ? 1 : 0;
+    S.shortcuts = field_int(in, "shortcuts", S.shortcuts) ? 1 : 0;
+    char ld[1024] = "";
+    field(in, "lastdir", ld, sizeof ld);
+    if (ld[0] && fs_path_ok(ld) && !strpbrk(ld, "\r\n")) snprintf(S.lastdir, sizeof S.lastdir, "%s", ld);
     char th[24] = "";
     field(in, "theme", th, sizeof th);
-    if (th[0] && strspn(th, "abcdefghijklmnopqrstuvwxyz-") == strlen(th)) snprintf(S.theme, sizeof S.theme, "%s", th);
+    int new_theme = 0;
+    if (th[0] && strspn(th, "abcdefghijklmnopqrstuvwxyz-") == strlen(th)) new_theme = strcmp(S.theme, th), snprintf(S.theme, sizeof S.theme, "%s", th);
+    if (new_theme) theme_icon(S.theme);
     settings_save();
     if (was != S.web) rebind = 1;
     pthread_mutex_unlock(&set_mu);
+    reply_ok(c);
+  } else if (!strcmp(path, "/api/cache")) { // Settings > Storage: clear=thumbs (picture previews) or titles (game icons and names)
+    char what[16] = "";
+    field(in, "clear", what, sizeof what);
+    if (!strcmp(what, "thumbs")) img_cache_clear();
+    else if (!strcmp(what, "titles")) title_cache_clear();
+    else FAIL(400, "Nothing to clear");
     reply_ok(c);
   } else if (!strcmp(path, "/api/quit")) { // the app closed: stop unless the web server should stay
     int force = field_int(in, "force", 0);
@@ -820,6 +950,7 @@ int main(void) {
     notify("FileDen: port %d busy (already running?)", PORT);
     return 1;
   }
+  theme_icon(S.theme); // adding the app again puts the plain icon back
   int lan = S.web, s = open_listener(lan);
   if (s < 0) {
     notify("FileDen: port %d busy (already running?)", PORT);

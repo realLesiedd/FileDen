@@ -8,7 +8,7 @@
 [data-theme=slate]{--bg:#161618;--top:#2a2a2d;--surf:#26262a;--surf2:#323236;--line:#4a4a50;--text:#f5f5f6;--muted:#c6c6ca;--sub:#9c9ca2;--acc:#e6e6ea;--acc2:#bdbdc4;--on:#141416;--acc-rgb:230,230,234;--surf-rgb:38,38,42;--bg-rgb:22,22,24;--glow1-rgb:154,154,162;--glow2-rgb:96,96,104;--g0:#2a2a2d;--g1:#161618;--field:#202023;--deep:#121214}
 [data-theme=ember]{--bg:#1a1311;--top:#2e2320;--surf:#2e2320;--surf2:#3a2d29;--line:#5a4840;--text:#fbf6f3;--muted:#d6c6bd;--sub:#a8978d;--acc:#ffb37a;--acc2:#f2955a;--on:#2a1206;--acc-rgb:255,179,122;--surf-rgb:46,35,32;--bg-rgb:26,19,17;--glow1-rgb:224,112,58;--glow2-rgb:176,74,90;--g0:#2a1f1c;--g1:#1a1311;--field:#251c19;--deep:#150f0d}
 [data-theme=ocean]{--bg:#0a1a22;--top:#12313b;--surf:#12313b;--surf2:#1a3f4a;--line:#2f5562;--text:#f2fafc;--muted:#b8d2da;--sub:#8aa9b3;--acc:#7fdcf0;--acc2:#4cc6e0;--on:#04212a;--acc-rgb:127,220,240;--surf-rgb:18,49,59;--bg-rgb:10,26,34;--glow1-rgb:42,166,200;--glow2-rgb:31,111,154;--g0:#0f2a33;--g1:#0a1a22;--field:#0f2730;--deep:#08151b}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;background:var(--bg)}
 body{margin:0;font-family:Figtree,system-ui,sans-serif;color:var(--text);min-height:100vh;background:var(--bg);
 background:radial-gradient(60% 50% at 85% 0%,rgba(var(--glow1-rgb),.22),transparent),radial-gradient(50% 50% at 0% 100%,rgba(var(--glow2-rgb),.18),transparent),linear-gradient(135deg,var(--g0),var(--g1)) fixed}
 button,input{font:inherit;color:inherit}
@@ -77,8 +77,10 @@ main{max-width:1180px;margin:0 auto;padding:0 18px 90px}
 .jobmod{z-index:25}.jobmod .box{width:min(560px,100%);display:grid;gap:10px}.jobmod .top{display:flex;align-items:baseline;gap:12px}
 .jobmod .t{font-weight:600;font-size:17px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.jobmod .pc{color:var(--acc);font-size:20px}
 .jobmod .cur{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:1.3em}.jobmod .acts{margin-top:4px;align-items:center}.jobmod .jq{margin-right:auto}
+.unl{margin-left:12px;padding:3px 10px;border-radius:999px;border:1.5px solid #ffb86b;color:#ffb86b;font-size:12px;font-weight:600;white-space:nowrap}
 .jobmini{margin-left:auto;display:grid;grid-template-columns:1fr auto;gap:5px 10px;align-items:center;width:240px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--acc);background:var(--top);color:var(--text);font:inherit;font-size:13px;cursor:pointer;text-align:left}
 .jobmini .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.jobmini b{color:var(--acc)}.jobmini .bar{grid-column:1/-1;height:4px}.jobmini:not(.hide)+.status{margin-left:16px}
+@media (max-width:700px){.unl{margin-left:8px;padding:2px 8px;font-size:0}.unl::after{content:"Unlocked";font-size:11px}}
 @media (max-width:700px){.jobmini{width:150px;padding:6px 9px;font-size:12px}}
 .bar{height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--acc);border-radius:4px;transition:width .3s}
 .bar.fin i{background:linear-gradient(90deg,var(--acc) 40%,rgba(255,255,255,.75) 50%,var(--acc) 60%);background-size:300% 100%;animation:fin 1.1s linear infinite}
@@ -127,6 +129,7 @@ main{max-width:1180px;margin:0 auto;padding:0 18px 90px}
 <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 <symbol id="i-newdir" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10.5v6M9 13.5h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 <symbol id="i-newfile" viewBox="0 0 24 24"><path d="M6.5 3h7l5 5v11.5A1.5 1.5 0 0 1 17 21H6.5A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 11v6M9 14h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-updir" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2.2 2.2h7.2A2.5 2.5 0 0 1 21 9.7v7.8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 17v-6M9.2 13.4L12 10.6l2.8 2.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-upl" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
@@ -145,17 +148,18 @@ main{max-width:1180px;margin:0 auto;padding:0 18px 90px}
 <symbol id="i-rows" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </defs></svg>
 <header><img class="logo" src="/icon.png" alt="">
-<h1>FileDen<small id="ver">v0.0.1</small></h1><button class="jobmini hide" id="jobmini" title="Show progress"><span class="t" id="jmt"></span><b id="jmpc"></b><span class="bar"><i id="jmbar"></i></span></button><div class="status"><div><span class="dot" id="dot"></span><b id="online">Online</b></div><div id="addr"></div></div></header>
+<h1>FileDen<small id="ver">v0.0.2</small></h1><span class="unl hide" id="unl" title="Settings › Unlock system files is on">System files unlocked</span><button class="jobmini hide" id="jobmini" title="Show progress"><span class="t" id="jmt"></span><b id="jmpc"></b><span class="bar"><i id="jmbar"></i></span></button><div class="status"><div><span class="dot" id="dot"></span><b id="online">Online</b></div><div id="addr"></div></div></header>
 <main>
 <div class="tabs"><button class="on" data-t="files">Files</button><button data-t="settings">Settings</button></div>
 <section id="files">
-<div class="places" id="places"></div><div class="places favs hide" id="favs"></div>
+<div class="places" id="places"></div><div class="places favs hide" id="favs"></div><div class="places favs hide" id="shorts"></div>
 <div class="card" style="padding:10px 12px">
 <div class="pathbar"><button class="btn ghost ib" id="up" title="Up one folder (Backspace)"><svg><use href="#i-up"/></svg></button><div class="crumbs" id="crumbs" title="Click the empty space to type a path"></div>
 <button class="btn ghost ib" id="favb" title="Add this folder to favourites"><svg><use href="#i-star"/></svg></button><button class="btn ghost ib" id="gridb" title="Grid view"><svg><use href="#i-grid"/></svg></button><button class="btn ghost ib" id="refresh" title="Refresh"><svg><use href="#i-ref"/></svg></button></div>
 <div class="tools"><button class="btn" id="mkdir" title="New folder"><svg><use href="#i-newdir"/></svg><span class="lbl">New folder</span></button>
 <button class="btn" id="mkfile" title="New file"><svg><use href="#i-newfile"/></svg><span class="lbl">New file</span></button>
 <button class="btn" id="upload" title="Upload files"><svg><use href="#i-upl"/></svg><span class="lbl">Upload</span></button>
+<button class="btn" id="uploadd" title="Upload a folder"><svg><use href="#i-updir"/></svg><span class="lbl">Upload folder</span></button>
 <button class="btn p hide" id="paste"><svg><use href="#i-paste"/></svg><span class="lbl" id="pastelbl">Paste</span></button>
 <button class="btn ghost hide" id="clipx" title="Clear clipboard"><svg><use href="#i-x"/></svg></button>
 <span class="grow"></span><input class="filter" id="filter" placeholder="Filter this folder" autocomplete="off"></div>
@@ -173,13 +177,18 @@ main{max-width:1180px;margin:0 auto;padding:0 18px 90px}
 <section id="settings" class="hide"><div class="card">
 <div class="set"><div><b>Web server</b><span class="meta">On: phones and PCs can use FileDen at <span id="waddr"></span>, even with the app on the PS5 closed. Off: only the PS5 app can, and FileDen stops when the app closes.</span></div><button class="sw" id="sw-web" aria-label="Web server"></button></div>
 <div class="set"><div><b>Show hidden files</b><span class="meta">Names that start with a dot.</span></div><button class="sw" id="sw-hidden" aria-label="Show hidden files"></button></div>
+<div class="set"><div><b>Show shortcuts</b><span class="meta">Game, homebrew and save folders under your favourites.</span></div><button class="sw" id="sw-shortcuts" aria-label="Show shortcuts"></button></div>
 <div class="set"><div><b>Ask before deleting</b><span class="meta">Deleting can't be undone.</span></div><button class="sw" id="sw-confirm" aria-label="Ask before deleting"></button></div>
+<div class="set"><div><b>Unlock system files</b><span class="meta">Change, move and delete PS5 system files and game saves. A wrong change can stop games or the console working.</span></div><button class="sw" id="sw-sysedit" aria-label="Unlock system files"></button></div>
 <div class="set"><div><b>Theme</b><span class="meta">Colours for this page and the PS5 app.</span></div><select id="theme" class="sel" aria-label="Theme"><option value="montane-mint">Montane Mint</option><option value="classic">Classic</option><option value="slate">Slate</option><option value="ember">Ember</option><option value="ocean">Ocean</option></select></div>
 <div class="set"><div><b>Sounds</b><span class="meta">Soft sounds in the PS5 app when you move, choose and go back.</span></div><button class="sw" id="sw-sound" aria-label="Sounds"></button></div>
+<div class="set"><div><b>Hide IP address</b><span class="meta">Keeps the PS5's address off this page and the PS5 app, for screenshots and streams.</span></div><button class="sw" id="sw-hideip" aria-label="Hide IP address"></button></div>
+<div class="set"><div><b>Picture previews</b><span class="meta" id="c-thumbs">Saved picture previews, made again when you need them.</span></div><button class="btn danger" id="c-thumbs-x">Clear</button></div>
+<div class="set"><div><b>Game icons and names</b><span class="meta" id="c-titles">Clearing reloads them, for an icon or name that looks out of date.</span></div><button class="btn danger" id="c-titles-x">Clear</button></div>
 <div class="set"><div><b>About</b><span class="meta" id="about"></span></div></div>
 </div></section>
 </main>
-<input type="file" id="fpick" multiple class="hide">
+<input type="file" id="fpick" multiple class="hide"><input type="file" id="dpick" webkitdirectory multiple class="hide">
 <div class="ov hide" id="vw"><div class="ovh"><button class="btn ghost ib" id="vw-x" title="Close (Esc)"><svg><use href="#i-x"/></svg></button><div class="t" id="vw-t"></div><a class="btn" id="vw-dl"><svg><use href="#i-dl"/></svg><span class="lbl">Download</span></a></div>
 <div class="stage" id="vw-st"></div><div class="ovf" id="vw-f"></div></div>
 <div class="ov hide" id="ed"><div class="ovh"><button class="btn ghost ib" id="ed-x" title="Close"><svg><use href="#i-x"/></svg></button><div class="t" id="ed-t"></div><span class="meta" id="ed-m"></span><button class="btn p" id="ed-s"><svg><use href="#i-save"/></svg><span class="lbl">Save</span></button></div>
@@ -195,7 +204,7 @@ main{max-width:1180px;margin:0 auto;padding:0 18px 90px}
 <div class="btnrow" style="justify-content:space-between"><label class="meta" style="display:flex;gap:8px;align-items:center">Mode <input class="oct" id="pm-o" maxlength="4" inputmode="numeric" title="Octal, 0000 to 7777"></label><span class="pre"><button class="btn ghost" data-m="755">0755</button><button class="btn ghost" data-m="644">0644</button><button class="btn" data-m="777">0777</button></span></div>
 <label class="meta hide" id="pm-rl" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="pm-r"> Also change everything inside this folder</label>
 <div class="meta" style="margin-top:8px">Apps on the PS5 only start when their files are 0777.</div><div class="btnrow"><button class="btn ghost" id="pm-x">Cancel</button><button class="btn p" id="pm-ok">Apply</button></div></div></div>
-<div class="drop hide" id="drop">Drop files to upload here</div>
+<div class="drop hide" id="drop">Drop files or folders to upload here</div>
 <div class="toast hide" id="toast"></div>
 <script>
 "use strict";
@@ -242,7 +251,10 @@ function drawPlaces(){const cur=S.places.filter(p=>S.path==p.p||S.path.startsWit
 $("places").innerHTML=S.places.map(p=>{const used=p.total>0?100-p.free*100/p.total:0;return`<button class="place${cur&&cur.p==p.p?" on":""}" data-p="${esc(p.p)}"><b>${esc(p.n)}</b><span>${p.total>0?sz(p.free)+" free":esc(p.p)}</span>${p.total>0?`<i><u style="width:${used.toFixed(1)}%"></u></i>`:""}</button>`}).join("")}
 $("places").onclick=e=>{const b=e.target.closest(".place");if(b)go(b.dataset.p)};
 // ---- favourites: kept on the PS5, shared with the TV app ----
-async function loadFavs(){try{S.favs=await (await fetch("/api/favs")).json()}catch(e){S.favs=[]}drawFavs()}
+async function loadFavs(){try{S.favs=await (await fetch("/api/favs")).json()}catch(e){S.favs=[]}drawFavs();loadShorts()}
+// shortcuts: the game, homebrew and save folders on this console
+async function loadShorts(){let l=[];try{l=await (await fetch("/api/shortcuts")).json()}catch(e){}
+const f=$("shorts");f.classList.toggle("hide",!l.length);f.innerHTML=l.map(x=>`<button class="place fav" data-p="${esc(x.path)}" title="${esc(x.path)}"><b>${esc(x.n)}</b><span>${esc(x.path)}</span></button>`).join("")}
 function drawFavs(){const f=$("favs");f.classList.toggle("hide",!S.favs.length);
 f.innerHTML=S.favs.map(x=>`<button class="place fav${x.gone?" gone":""}" data-p="${esc(x.path)}" data-d="${x.dir}" title="${esc(x.path)}${x.gone?" (not there any more)":""}"><b><svg><use href="#i-starf"/></svg>${esc(base(x.path)||"/")}</b><span>${esc(parent(x.path))}</span></button>`).join("");
 const on=S.favs.some(x=>x.path==S.path);$("favb").classList.toggle("on",on);$("favb").innerHTML=`<svg><use href="#i-${on?"starf":"star"}"/></svg>`;$("favb").title=on?"Remove this folder from favourites":"Add this folder to favourites"}
@@ -250,6 +262,7 @@ const isFav=p=>S.favs.some(x=>x.path==p);
 async function setFav(p,on){try{await post("/api/fav",{path:p,on:on?1:0});await loadFavs();toast(on?"Added to favourites":"Removed from favourites")}catch(e){toast(e.message,1)}}
 $("favs").onclick=e=>{const b=e.target.closest(".place");if(!b)return;const p=b.dataset.p;if(b.dataset.d=="1")return go(p);
 const n=base(p);S.sel=new Set([n]);go(parent(p));setTimeout(()=>{const it=S.items.find(i=>i.n==n);if(it&&S.path==parent(p))openItem(it)},400)};
+$("shorts").onclick=e=>{const b=e.target.closest(".place");if(b)go(b.dataset.p)};
 $("favb").onclick=()=>setFav(S.path,!isFav(S.path));
 $("gridb").onclick=()=>{S.grid=S.grid?0:1;try{localStorage.setItem("fd-grid",S.grid)}catch(e){}drawList()};
 function go(p){if(p!==S.path){S.sel.clear();$("filter").value="";S.filter=""}location.hash=encodeURI(p).replace(/#/g,"%23")}
@@ -461,18 +474,34 @@ $("pm-ok").onclick=async()=>{if(!/^[0-7]{1,4}$/.test($("pm-o").value))return toa
 if(j.job)pollJob(1);else toast("Permissions set to "+pmS.mode.toString(8).padStart(4,"0"))}catch(e){toast(e.message,1)}};
 // ---- upload ----
 let uploadAbort=null;
-async function upload(files){files=[...files];if(!files.length)return;const dir=S.path;uploading=1;jobMin=null;jobLast="up";let ok=0,cancelled=0;
-const total=files.reduce((a,f)=>a+f.size,0);let doneB=0;const t0=Date.now();
-for(let i=0;i<files.length&&!cancelled;i++){const f=files[i],t=files.length>1?`Uploading · ${i+1} of ${files.length}`:"Uploading";jobView(1,"up",t,total?doneB*100/total:0,f.name,"");
-const r=await new Promise(res=>{const x=new XMLHttpRequest();uploadAbort=()=>{cancelled=1;x.abort()};x.open("POST","/api/upload?path="+encodeURIComponent(join(dir,f.name)));x.setRequestHeader("X-FileDen","1");
+// files: File objects, or {f,rel} from a folder (rel = its path inside the folder, like "PPSA01234/sce_sys/param.json")
+// bad: what the browser could not read, listed with anything that fails here so nothing goes missing quietly
+async function upload(files,dirs,bad){bad=bad||[];let list=[...files].map(x=>x instanceof File?{f:x,rel:x.webkitRelativePath||x.name}:x);dirs=dirs||[];if(!list.length&&!dirs.length){if(bad.length)toast("Not uploaded: "+bad[0]+(bad.length>1?` and ${bad.length-1} more`:""),1);return}
+const dir=S.path,have=new Set(S.items.map(i=>i.n)),tops=[...new Set(list.map(x=>x.rel).concat(dirs).filter(r=>r.includes("/")||dirs.includes(r)).map(r=>r.split("/")[0]))],ren={},over=new Set();
+for(const top of tops)if(have.has(top)){const a=await ask({title:`"${top}" is already here`,text:"Put the folder's files into it, replacing any with the same name, or upload it next to it as a copy?",extra:[["Keep both","both"]],ok:"Replace"});
+if(a==null)return;if(a=="both"){let k=1,n;do n=`${top} (${k++})`;while(have.has(n));ren[top]=n}else over.add(top)}
+const fix=r=>{const i=r.indexOf("/"),t=i<0?r:r.slice(0,i);return ren[t]?ren[t]+(i<0?"":r.slice(i)):r};list=list.map(x=>({f:x.f,rel:fix(x.rel),top:x.rel.split("/")[0]}));
+uploading=1;jobMin=null;jobLast="up";let ok=0,cancelled=0;
+const total=list.reduce((a,x)=>a+x.f.size,0);let doneB=0;const t0=Date.now();
+for(let i=0;i<list.length&&!cancelled;i++){const f=list[i].f,rel=list[i].rel,t=list.length>1?`Uploading · ${i+1} of ${list.length}`:"Uploading";jobView(1,"up",t,total?doneB*100/total:0,f.name,"");
+const r=await new Promise(res=>{const x=new XMLHttpRequest();uploadAbort=()=>{cancelled=1;x.abort()};
+x.open("POST","/api/upload?path="+encodeURIComponent(join(dir,rel))+(rel.includes("/")?"&mkdirs=1":"")+(over.has(list[i].top)?"&overwrite=1":""));x.setRequestHeader("X-FileDen","1");
 x.upload.onprogress=e=>{const d=doneB+e.loaded,s=d/Math.max(1,(Date.now()-t0)/1000);jobView(1,"up",t,total?d*100/total:100,f.name,`${sz(d)} of ${sz(total)} · ${sz(s)}/s${left(total-d,s)}`)};
 x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}res(j.ok?null:(j.error||"Error "+x.status))};x.onerror=()=>res("Connection lost");x.onabort=()=>res("Cancelled");x.send(f)});
-doneB+=f.size;if(r){if(!cancelled)toast(f.name+": "+r,1)}else ok++}
-uploading=0;uploadAbort=null;jobView(0);if(ok)toast(`Uploaded ${ok} file${ok>1?"s":""}`);if(S.path==dir)load(1);loadPlaces();pollJob()}
+doneB+=f.size;if(r){if(!cancelled)bad.push(rel+": "+r),toast(rel+": "+r,1)}else ok++}
+if(!cancelled)for(const d of dirs.map(fix)){const p=d.split("/");for(let k=1;k<=p.length;k++)await post("/api/mkdir",{path:join(dir,p.slice(0,k).join("/"))}).catch(()=>0)} // empty folders (the files made the rest)
+uploading=0;uploadAbort=null;jobView(0);if(bad.length)toast(`${ok} uploaded, ${bad.length} not: ${bad[0]}${bad.length>1?` and ${bad.length-1} more`:""}`,1);else if(ok)toast(`Uploaded ${ok} file${ok>1?"s":""}`);if(S.path==dir)load(1);loadPlaces();pollJob()}
 $("upload").onclick=()=>$("fpick").click();$("fpick").onchange=e=>{upload(e.target.files);e.target.value=""};
+$("uploadd").onclick=()=>$("dpick").click();$("dpick").onchange=e=>{upload(e.target.files);e.target.value=""};
+// a dropped folder arrives as an entry to walk; read as a plain file it can't be read and the upload fails
+async function walk(en,pre,out,dirs,bad){const rel=pre+en.name;if(en.isFile){try{out.push({f:await new Promise((a,b)=>en.file(a,b)),rel})}catch(e){bad.push(rel+": the browser can't read it")}return}
+const rd=en.createReader();let got=[],b,err=0;do{b=await new Promise((a,c)=>rd.readEntries(a,c)).catch(()=>(err=1,[]));got=got.concat(b)}while(b.length);
+if(err)bad.push(rel+"/: the browser can't read this folder");else if(!got.length)dirs.push(rel);for(const c of got)await walk(c,rel+"/",out,dirs,bad)}
+async function dropped(dt){const ens=[...dt.items||[]].map(i=>i.kind=="file"&&i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+if(!ens.length)return upload(dt.files);const out=[],dirs=[],bad=[];for(const en of ens)await walk(en,"",out,dirs,bad);upload(out,dirs,bad)}
 let dragN=0;document.addEventListener("dragenter",e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes("Files")){dragN++;$("drop").classList.remove("hide")}});
 document.addEventListener("dragleave",()=>{if(--dragN<=0){dragN=0;$("drop").classList.add("hide")}});document.addEventListener("dragover",e=>e.preventDefault());
-document.addEventListener("drop",e=>{e.preventDefault();dragN=0;$("drop").classList.add("hide");if(e.dataTransfer.files.length&&!$("files").classList.contains("hide"))upload(e.dataTransfer.files)});
+document.addEventListener("drop",e=>{e.preventDefault();dragN=0;$("drop").classList.add("hide");if(e.dataTransfer.files.length&&!$("files").classList.contains("hide"))dropped(e.dataTransfer)});
 // ---- keyboard ----
 document.addEventListener("keydown",e=>{if(!$("mod").classList.contains("hide"))return;
 for(const id of["pm","inf","pk","card"])if(!$(id).classList.contains("hide")){if(e.key=="Escape")$(id+(id=="card"?"-x":"-x")).click();return}
@@ -486,13 +515,20 @@ else if(mod&&e.key=="a"){e.preventDefault();sorted().forEach(i=>S.sel.add(i.n));
 // ---- tabs + settings ----
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x==b));
 $("files").classList.toggle("hide",b.dataset.t!="files");$("settings").classList.toggle("hide",b.dataset.t!="settings");if(b.dataset.t=="settings")loadSet()});
-async function loadSet(){try{const s=await (await fetch("/api/settings")).json();S.set=s;const a=`http://${s.ip}:${s.port}/`;$("addr").textContent=s.ip+":"+s.port;$("waddr").textContent=a;
-$("ver").textContent="v"+s.version;$("about").textContent=`FileDen v${s.version} · ${a} · free software under the GPL-3.0`;setTheme(s.theme);
-["web","hidden","confirm","sound"].forEach(k=>$("sw-"+k).classList.toggle("on",!!s[k]));$("online").textContent="Online";$("dot").style.background=""}catch(e){$("online").textContent="Offline";$("dot").style.background="var(--err)"}}
-["web","hidden","confirm","sound"].forEach(k=>$("sw-"+k).onclick=async()=>{const v=S.set[k]?0:1;
+async function loadSet(){try{const s=await (await fetch("/api/settings")).json();S.set=s;const a=s.hideip?"this address":`http://${s.ip}:${s.port}/`;$("addr").textContent=s.hideip?"Address hidden":s.ip+":"+s.port;$("waddr").textContent=a;
+$("ver").textContent="v"+s.version;$("about").textContent=`FileDen v${s.version} · ${s.hideip?"port "+s.port:a} · free software under the GPL-3.0`;loadCache();setTheme(s.theme);
+["web","hidden","confirm","sysedit","sound","hideip","shortcuts"].forEach(k=>$("sw-"+k).classList.toggle("on",!!s[k]));$("unl").classList.toggle("hide",!s.sysedit);$("online").textContent="Online";$("dot").style.background=""}catch(e){$("online").textContent="Offline";$("dot").style.background="var(--err)"}}
+["web","hidden","confirm","sysedit","sound","hideip","shortcuts"].forEach(k=>$("sw-"+k).onclick=async()=>{const v=S.set[k]?0:1;
 if(k=="web"&&!v&&!/^(127\.|localhost)/.test(location.hostname)&&!await ask({title:"Turn the web server off?",text:"This page will stop working. Turn it back on from FileDen on the PS5 (Options › Settings).",ok:"Turn off",danger:1}))return;
-try{await post("/api/settings",{[k]:v});S.set[k]=v;$("sw-"+k).classList.toggle("on",!!v);if(k=="hidden")load(1);if(k=="web"&&!v)toast("Web server off")}catch(e){toast(e.message,1)}});
-function setTheme(t){if(!["montane-mint","classic","slate","ember","ocean"].includes(t))t="montane-mint";if(t=="montane-mint")document.documentElement.removeAttribute("data-theme");else document.documentElement.setAttribute("data-theme",t);$("theme").value=t;
+try{await post("/api/settings",{[k]:v});S.set[k]=v;$("sw-"+k).classList.toggle("on",!!v);if(k=="hidden"||k=="sysedit")load(1);if(k=="sysedit")$("unl").classList.toggle("hide",!v),toast(v?"System files unlocked: keep a copy of anything before you change it":"System files locked again");if(k=="web"&&!v)toast("Web server off");if(k=="hideip")loadSet();if(k=="shortcuts")loadShorts()}catch(e){toast(e.message,1)}});
+// Settings: the caches FileDen keeps on the PS5
+const kb=b=>b<1048576?Math.ceil(b/1024)+" KB":b<1073741824?(b/1048576).toFixed(1)+" MB":(b/1073741824).toFixed(2)+" GB";
+async function loadCache(){try{const c=await (await fetch("/api/cache")).json();
+$("c-thumbs").textContent=c.thumbs_files?`Saved picture previews: ${kb(c.thumbs_bytes)} in ${c.thumbs_files} files, made again when you need them.`:"Saved picture previews: none yet.";
+$("c-titles").textContent=`${c.titles} remembered. Clearing reloads them, for an icon or name that looks out of date.`}catch(e){}}
+[["thumbs","Picture previews cleared: they're made again as you browse"],["titles","Game icons and names cleared: they load again as you browse"]].forEach(([w,m])=>$("c-"+w+"-x").onclick=async()=>{
+try{await post("/api/cache",{clear:w});toast(m);loadCache();if(w=="titles")load(1)}catch(e){toast(e.message,1)}});
+function setTheme(t){if(!["montane-mint","classic","slate","ember","ocean"].includes(t))t="montane-mint";if(t=="montane-mint")document.documentElement.removeAttribute("data-theme");else document.documentElement.setAttribute("data-theme",t);$("theme").value=t;const lg=document.querySelector(".logo"),lu="/icon.png?t="+t;if(lg.getAttribute("src")!=lu)lg.src=lu;
 const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim()}
 $("theme").onchange=async e=>{const t=e.target.value;setTheme(t);try{await post("/api/settings",{theme:t});S.set.theme=t}catch(err){toast(err.message,1)}};
 // ---- start ----

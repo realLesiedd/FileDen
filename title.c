@@ -270,3 +270,15 @@ int title_of(const char *path, int isdir, title_t *t) {
   pthread_mutex_unlock(&tc_mu);
   return rc;
 }
+int title_cache_count(void) {
+  int n = 0;
+  pthread_mutex_lock(&tc_mu);
+  for (int i = 0; i < TC_N; i++) n += tc[i].path != 0;
+  pthread_mutex_unlock(&tc_mu);
+  return n;
+}
+void title_cache_clear(void) {
+  pthread_mutex_lock(&tc_mu);
+  for (int i = 0; i < TC_N; i++) free(tc[i].path), tc[i].path = 0;
+  pthread_mutex_unlock(&tc_mu);
+}

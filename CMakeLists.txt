@@ -57,6 +57,9 @@ set(PB_LIBS ${PACBREW}/lib/liblzma.a ${PACBREW}/lib/libzstd.a ${PACBREW}/lib/lib
   ${PACBREW}/lib/libcrypto.a ${PACBREW}/lib/libwebp.a ${PACBREW}/lib/libsharpyuv.a)
 
 add_executable(fileden main.c fsops.c archive.c rarcrypt.c title.c image.c jxrdec.c)
+# main.c holds the build's date and time (BUILD): compile it again when any other part changes
+set_source_files_properties(main.c PROPERTIES OBJECT_DEPENDS
+  "${CMAKE_SOURCE_DIR}/fsops.c;${CMAKE_SOURCE_DIR}/archive.c;${CMAKE_SOURCE_DIR}/rarcrypt.c;${CMAKE_SOURCE_DIR}/title.c;${CMAKE_SOURCE_DIR}/image.c;${CMAKE_SOURCE_DIR}/jxrdec.c")
 target_compile_options(fileden PRIVATE -Wall -Werror -O2)
 set_source_files_properties(jxrdec.c image.c PROPERTIES COMPILE_OPTIONS "-Wno-error")
 target_include_directories(fileden PRIVATE ${CMAKE_SOURCE_DIR}/third_party/libarchive/libarchive ${PACBREW}/include)

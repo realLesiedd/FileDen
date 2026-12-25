@@ -162,6 +162,27 @@ static void cache_prune(void) { // a simple cap: past 4000 thumbnails, start aga
   }
   closedir(d);
 }
+void img_cache_stats(long long *bytes, int *files) {
+  *bytes = 0, *files = 0;
+  DIR *d = opendir(IMG_CACHE);
+  if (!d) return;
+  struct dirent *e;
+  char p[600];
+  struct stat st;
+  while ((e = readdir(d)))
+    if (e->d_name[0] != '.' && (snprintf(p, sizeof p, IMG_CACHE "/%s", e->d_name), !stat(p, &st)) && S_ISREG(st.st_mode))
+      *bytes += st.st_size, ++*files;
+  closedir(d);
+}
+void img_cache_clear(void) {
+  DIR *d = opendir(IMG_CACHE);
+  if (!d) return;
+  struct dirent *e;
+  char p[600];
+  while ((e = readdir(d)))
+    if (e->d_name[0] != '.') snprintf(p, sizeof p, IMG_CACHE "/%s", e->d_name), unlink(p);
+  closedir(d);
+}
 static void cache_put(const char *cp, const unsigned char *j, size_t len, int w, int h) {
   static unsigned puts;
   if (puts++ % 256 == 0) cache_prune();
